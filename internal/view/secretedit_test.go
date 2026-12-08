@@ -144,6 +144,30 @@ func TestEditSecretRefusesAPlaceholderItCannotRestore(t *testing.T) {
 	}
 }
 
+// An operator types a new value as plain text in place of the placeholder:
+// kubetui encodes it to base64 before it reaches the API, so the value the
+// server stores is the one they typed.
+func TestEditSecretEncodesAPlainTextInput(t *testing.T) {
+	e := startSecretEdit(t)
+	e.save(t, func(s string) string {
+		return strings.Replace(s, "'<redacted: 7 bytes of password>'", "NewP@ss!", 1)
+	})
+	got, _ := e.req.After(nil).(msg.Toast)
+	if got.Text != "web applied" {
+		t.Fatalf("after the editor: toast %q, want the edit applied", got.Text)
+	}
+	want := `"password":"` + base64.StdEncoding.EncodeToString([]byte("NewP@ss!")) + `"`
+	if !strings.Contains(string(*e.patch), want) {
+		t.Errorf("applied patch lacks %s: %s", want, *e.patch)
+	}
+	if !strings.Contains(string(*e.patch), `"resourceVersion":"41"`) {
+		t.Errorf("applied patch lost the resourceVersion: %s", *e.patch)
+	}
+	if strings.Contains(string(*e.patch), "NewP@ss!") {
+		t.Errorf("the plain text reached the API as-is: %s", *e.patch)
+	}
+}
+
 // Quitting without an edit is still a no-op, with nothing sent.
 func TestEditSecretUnchangedIsANoOp(t *testing.T) {
 	e := startSecretEdit(t)

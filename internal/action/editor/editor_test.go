@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -122,6 +123,35 @@ func applyEdit(t *testing.T, saved string, prepare func([]byte) ([]byte, error))
 	})
 	changed, err = Apply(context.Background(), dyn, configmaps, true, "demo", "web", path, sum, prepare)
 	return changed, patch, err
+}
+
+// The apply carries Force under the field manager "kubetui", as :apply does
+// (apply.go), so an edit takes ownership of a field another manager owns:
+// without it, saving an edit of a Secret a kubectl create made is refused
+// with a conflict.
+func TestApplyTakesOwnershipOfConflictingFields(t *testing.T) {
+	path, sum, err := WriteTemp(object)
+	if err != nil {
+		t.Fatalf("WriteTemp: %v", err)
+	}
+	t.Cleanup(func() { os.Remove(path) })
+	saved := strings.Replace(object, "echo two", "echo three", 1)
+	if err := os.WriteFile(path, []byte(saved), 0o600); err != nil {
+		t.Fatalf("rewrite temp file: %v", err)
+	}
+
+	var opts metav1.PatchOptions
+	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	dyn.PrependReactor("patch", "configmaps", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		opts = a.(k8stesting.PatchActionImpl).GetPatchOptions()
+		return true, nil, nil
+	})
+	if _, err := Apply(context.Background(), dyn, configmaps, true, "demo", "web", path, sum, nil); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if opts.FieldManager != "kubetui" || opts.Force == nil || !*opts.Force {
+		t.Errorf("patch options = %+v, want Force under the kubetui field manager", opts)
+	}
 }
 
 // An editor that only rewrote the line endings changed nothing, so nothing may

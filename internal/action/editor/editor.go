@@ -105,8 +105,9 @@ func quickExitHint(elapsed time.Duration, goos string) string {
 }
 
 // Apply reads the edited file, and if it differs from the original applies it
-// with server-side apply (field manager "kubetui"). It reports whether the file
-// changed. The caller is responsible for removing the temp file.
+// with server-side apply (field manager "kubetui", force-conflicts). It
+// reports whether the file changed. The caller is responsible for removing
+// the temp file.
 //
 // prepare, if not nil, gets the edited object as JSON and returns the body to
 // apply in its place. An error from it stops the apply, and nothing is sent.
@@ -130,7 +131,11 @@ func Apply(ctx context.Context, dyn dynamic.Interface, gvr schema.GroupVersionRe
 			return true, err
 		}
 	}
-	opts := metav1.PatchOptions{FieldManager: "kubetui"}
+	// Force, like :apply (apply.go), so the edit takes ownership of a field
+	// another manager owns: without it, saving an edit of an object a
+	// kubectl create made is refused with a conflict.
+	force := true
+	opts := metav1.PatchOptions{FieldManager: "kubetui", Force: &force}
 	if namespaced {
 		_, err = dyn.Resource(gvr).Namespace(namespace).Patch(ctx, name, types.ApplyPatchType, jsonBytes, opts)
 	} else {
