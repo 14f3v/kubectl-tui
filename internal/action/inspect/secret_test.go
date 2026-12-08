@@ -263,9 +263,21 @@ func TestRestore(t *testing.T) {
 			wantData: original, wantRV: "41",
 		},
 		{
-			name:     "a changed value is sent as typed",
-			edit:     replace(password, "  password: "+b64("correct-horse")+"\n"),
+			name:     "a changed value typed as ready-made base64, with the marker",
+			edit:     replace(password, "  password: "+base64Marker+b64("correct-horse")+"\n"),
 			wantData: with(map[string]any{"password": b64("correct-horse")}), wantRV: "41",
+		},
+		{
+			name:     "a changed value typed as plain text is encoded",
+			edit:     replace(password, "  password: correct-horse\n"),
+			wantData: with(map[string]any{"password": b64("correct-horse")}), wantRV: "41",
+		},
+		{
+			// "test" is itself valid base64; it is the plain text the operator
+			// typed, so it must be encoded, not decoded to three junk bytes.
+			name:     "plain text that is valid base64 is encoded, not decoded",
+			edit:     replace(token, "  token: test\n"),
+			wantData: with(map[string]any{"token": b64("test")}), wantRV: "41",
 		},
 		{
 			name:     "a deleted key is left out",
@@ -273,9 +285,19 @@ func TestRestore(t *testing.T) {
 			wantData: with(map[string]any{"tls.crt": nil}), wantRV: "41",
 		},
 		{
-			name:     "a new key with real base64 is added",
-			edit:     replace("data:\n", "data:\n  extra: "+b64("more")+"\n"),
+			name:     "a new key typed as plain text is encoded",
+			edit:     replace("data:\n", "data:\n  extra: more\n"),
 			wantData: with(map[string]any{"extra": b64("more")}), wantRV: "41",
+		},
+		{
+			name:     "a new key typed as ready-made base64, with the marker",
+			edit:     replace("data:\n", "data:\n  extra: "+base64Marker+b64("more")+"\n"),
+			wantData: with(map[string]any{"extra": b64("more")}), wantRV: "41",
+		},
+		{
+			name:    "a marked value that is not base64",
+			edit:    replace(password, "  password: \""+base64Marker+"%%%\"\n"),
+			wantErr: `data.password after "base64:" is not base64`,
 		},
 		{
 			name:           "stringData added passes through",
@@ -295,15 +317,14 @@ func TestRestore(t *testing.T) {
 			wantData: original, wantRV: "41",
 		},
 		{
-			name: "every value replaced is sent as typed",
+			name: "every value replaced with marked base64",
 			edit: func(s string) string {
-				s = replace(password, "  password: "+b64("a")+"\n")(s)
-				s = replace(tlsCrt, "  tls.crt: "+b64("b")+"\n")(s)
-				s = replace(token, "  token: "+b64("c")+"\n")(s)
+				s = replace(password, "  password: "+base64Marker+b64("a")+"\n")(s)
+				s = replace(tlsCrt, "  tls.crt: "+base64Marker+b64("b")+"\n")(s)
+				s = replace(token, "  token: "+base64Marker+b64("c")+"\n")(s)
 				return replace(rv, "")(s)
 			},
-			wantData:    map[string]any{"password": b64("a"), "tls.crt": b64("b"), "token": b64("c")},
-			sentAsTyped: true,
+			wantData: map[string]any{"password": b64("a"), "tls.crt": b64("b"), "token": b64("c")},
 		},
 		{
 			name:        "data removed altogether is sent as typed",
@@ -314,7 +335,7 @@ func TestRestore(t *testing.T) {
 		{
 			name:    "a renamed key that kept its placeholder",
 			edit:    replace("  password:", "  passwd:"),
-			wantErr: "data.passwd is still redacted — set base64 or stringData",
+			wantErr: "data.passwd is still redacted",
 		},
 		{
 			name:    "a new key with a copy of a placeholder",
@@ -324,7 +345,7 @@ func TestRestore(t *testing.T) {
 		{
 			name:    "a placeholder with its size retyped",
 			edit:    replace("<redacted: 7 bytes of password>", "<redacted: 8 bytes of password>"),
-			wantErr: "data.password has a wrong placeholder — set base64 or stringData",
+			wantErr: "data.password has a wrong placeholder",
 		},
 		{
 			name:    "a placeholder with its key retyped",
@@ -531,6 +552,9 @@ func TestRestoreErrorsFitTheToast(t *testing.T) {
 		},
 		"placeholder in stringData": func(buf string) string {
 			return buf + "stringData:\n  passwd_key: " + ph + "\n"
+		},
+		"marked value not base64": func(buf string) string {
+			return strings.Replace(buf, ph, "'"+base64Marker+"%%'", 1)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

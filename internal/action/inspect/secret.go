@@ -16,6 +16,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -90,6 +91,14 @@ func placeholder(key string, n int) string {
 // without the key, so that one pasted back in is caught too.
 var placeholderRE = regexp.MustCompile(`^<redacted: [0-9]+ bytes( of .*)?>$`)
 
+// base64Marker prefixes a data value that is already base64. A data value in
+// the edit buffer is plain text by default, and restore encodes it, so an
+// operator never encodes a value by hand. A value that starts with the marker
+// is taken as the base64 of the bytes to store, validated here so the error
+// names the key instead of coming back from the server. The marker never
+// collides with a placeholder, which starts with '<'.
+const base64Marker = "base64:"
+
 // secretValues is what maskSecret took out of a Secret: each data value as the
 // API carries it (base64), with the placeholder that replaced it, and the
 // resourceVersion they were read at. It is held in memory only, for as long as
@@ -145,15 +154,24 @@ func decodedLen(enc string) int {
 	return base64.StdEncoding.DecodedLen(len(enc))
 }
 
+// validBase64 reports whether s is base64 the API server accepts in a data
+// value: standard encoding, padded.
+func validBase64(s string) bool {
+	_, err := base64.StdEncoding.DecodeString(s)
+	return err == nil
+}
+
 // Restore takes an edited object, as the JSON the YAML buffer converts to, and
 // returns the JSON to apply in its place, or an error if it must not be applied.
 type Restore func(edited []byte) ([]byte, error)
 
 // restore is the Restore for a masked Secret. A data value that is still the
 // placeholder written for its key gets the original value back. Any other value
-// is the user's and is sent as typed: a changed value is applied, a deleted key
-// is left out, and a new key with real base64 is added. stringData, which the
-// server merges into data as plain text, passes through.
+// is the user's new one, typed as plain text, and is base64-encoded here: a
+// changed value is applied, a new key is added, and a deleted key is left out.
+// To paste ready-made base64 instead, prefix it with base64Marker; the prefix
+// is validated and stripped. stringData, which the server merges into data as
+// plain text, passes through.
 //
 // A placeholder that cannot be put back is an error, and nothing is applied.
 // That covers a placeholder under a key that had no value (a renamed or new
@@ -168,8 +186,9 @@ type Restore func(edited []byte) ([]byte, error)
 // the values were read at, even if the line was deleted from the buffer. A
 // server-side apply that carries a resourceVersion is refused with a conflict
 // unless it matches the stored object, so a restored value can never be
-// written over one that changed since the edit began. When nothing is put
-// back, nothing stale is sent and the JSON goes as it is.
+// written over one that changed since the edit began. A value the user typed
+// is theirs alone, so an edit that only encodes such values pins nothing
+// stale and the JSON goes without it.
 func (v *secretValues) restore(edited []byte) ([]byte, error) {
 	dec := json.NewDecoder(bytes.NewReader(edited))
 	dec.UseNumber() // keep integers exact instead of rounding them through float64
@@ -189,27 +208,39 @@ func (v *secretValues) restore(edited []byte) ([]byte, error) {
 	}
 
 	data, _ := obj["data"].(map[string]any)
-	restored := false
+	restored, rewrote := false, false
 	for _, k := range slices.Sorted(maps.Keys(data)) {
 		s, ok := data[k].(string)
-		if !ok || !placeholderRE.MatchString(s) {
-			continue // the user's own value
+		if !ok {
+			continue // the user's own non-string value: the server explains
+		}
+		if !placeholderRE.MatchString(s) {
+			switch enc, marked := strings.CutPrefix(s, base64Marker); {
+			case !marked:
+				data[k] = base64.StdEncoding.EncodeToString([]byte(s))
+			case !validBase64(enc):
+				return nil, fmt.Errorf("data.%s after %q is not base64", k, base64Marker)
+			default:
+				data[k] = enc
+			}
+			rewrote = true
+			continue
 		}
 		orig, had := v.data[k]
 		switch {
 		case !had:
-			return nil, fmt.Errorf("data.%s is still redacted — set base64 or stringData", k)
+			return nil, fmt.Errorf("data.%s is still redacted — type a value or delete it", k)
 		case s != orig.placeholder:
-			return nil, fmt.Errorf("data.%s has a wrong placeholder — set base64 or stringData", k)
+			return nil, fmt.Errorf("data.%s has a wrong placeholder — retype the value", k)
 		}
 		data[k] = orig.encoded
 		restored = true
 	}
-	if !restored {
+	if !restored && !rewrote {
 		return edited, nil
 	}
 
-	if v.resourceVersion != "" {
+	if restored && v.resourceVersion != "" {
 		md, _ := obj["metadata"].(map[string]any)
 		if md == nil {
 			md = map[string]any{}
