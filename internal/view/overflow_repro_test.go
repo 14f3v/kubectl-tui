@@ -46,8 +46,12 @@ func TestTextViewLongLineTailReachable(t *testing.T) {
 	}
 }
 
-// The Secret reveal view at 80 columns: a revealed multi-kilobyte value must
-// be readable, not cut after the first few dozen cells.
+// The Secret reveal view at 80x24, as the frame keeps it: the app's fitBlock
+// holds exactly 24 rows on screen, so the page itself must render only its
+// visible window (footer pinned last) and a revealed multi-kilobyte value
+// must be scrollable to its tail inside that window. The first version of
+// this test asserted the page's whole pre-clip output, which let a page with
+// no scrolling pass while its tail sat below the frame.
 func TestSecretRevealLongValueReadable(t *testing.T) {
 	sec := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "big", Namespace: "demo"},
@@ -55,7 +59,16 @@ func TestSecretRevealLongValueReadable(t *testing.T) {
 	}
 	p := newSecretRevealPage(nil, style.Default(), sec)
 	p.Update(keyPress("enter")) // reveal the only key
+	p.Update(keyPress("G"))     // jump to the bottom of the wrapped value
 	out := ansi.Strip(p.View(80, 24))
+
+	lines := strings.Split(out, "\n")
+	if len(lines) > 24 {
+		t.Fatalf("the page renders %d rows, but the frame keeps 24 — the rest falls off the bottom unseen:\n%s", len(lines), out)
+	}
+	if len(lines) == 0 || !strings.Contains(lines[len(lines)-1], "reveal/hide") {
+		t.Fatalf("the footer must stay pinned as the frame's last row, got:\n%s", out)
+	}
 	// A row break inside the tail marker is expected — the tail can straddle a
 	// wrapped row (it even breaks at the hyphen, a standard wrap point); what
 	// must never happen is the tail being unreachable. Compare with the wrap's
@@ -67,6 +80,6 @@ func TestSecretRevealLongValueReadable(t *testing.T) {
 		return r
 	}, out)
 	if !strings.Contains(compact, longTail) {
-		t.Errorf("a revealed long value is cut off at the right edge and cannot be seen:\n%s", out)
+		t.Errorf("a revealed long value's tail is not reachable in the 80x24 frame:\n%s", out)
 	}
 }
