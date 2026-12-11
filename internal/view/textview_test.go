@@ -1,6 +1,7 @@
 package view
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/14f3v/kubectl-tui/internal/style"
@@ -75,5 +76,34 @@ func TestTextViewHighlightWraps(t *testing.T) {
 	// A line with no match is returned unchanged.
 	if out := v.highlight("status: ok", false); out != "status: ok" {
 		t.Fatalf("non-matching line changed: %q", out)
+	}
+}
+
+// The viewport counts wrapped rows, not logical lines: j steps one row, G
+// lands on the last row, and a filter match centers on the wrapped row that
+// holds it. A match inside a line wider than the terminal used to be
+// unreachable — the reported long-value bug.
+func TestTextViewViewportCountsWrappedRows(t *testing.T) {
+	fill := "  fill: " + strings.Repeat("f", 100)
+	needle := "  policy.json: " + strings.Repeat(`{"u":"a"},`, 20) + "needle9z"
+	v := NewTextView("d", "data:\n"+fill+"\n"+needle+"\nkind: ConfigMap", style.Default())
+	v.View(20, 4) // wrap at 20 columns, four rows on screen
+
+	v.Update(keyPress("j"))
+	if v.offset != 1 {
+		t.Fatalf("j scrolled to %d, want 1 wrapped row", v.offset)
+	}
+
+	v.Update(keyPress("G"))
+	v.View(20, 4)
+	if v.offset != v.maxOffset() {
+		t.Fatalf("G left offset at %d, want the bottom %d", v.offset, v.maxOffset())
+	}
+
+	v.SetFilter("needle9z")
+	v.View(20, 4)
+	row := v.rowOf(v.matched[0])
+	if row < v.offset || row >= v.offset+4 {
+		t.Fatalf("the match is on row %d, outside the viewport [%d,%d)", row, v.offset, v.offset+4)
 	}
 }

@@ -56,7 +56,17 @@ func TestSecretRevealLongValueReadable(t *testing.T) {
 	p := newSecretRevealPage(nil, style.Default(), sec)
 	p.Update(keyPress("enter")) // reveal the only key
 	out := ansi.Strip(p.View(80, 24))
-	if !strings.Contains(out, longTail) {
+	// A row break inside the tail marker is expected — the tail can straddle a
+	// wrapped row (it even breaks at the hyphen, a standard wrap point); what
+	// must never happen is the tail being unreachable. Compare with the wrap's
+	// row breaks and continuation indentation collapsed away.
+	compact := strings.Map(func(r rune) rune {
+		if r == ' ' || r == '\n' {
+			return -1
+		}
+		return r
+	}, out)
+	if !strings.Contains(compact, longTail) {
 		t.Errorf("a revealed long value is cut off at the right edge and cannot be seen:\n%s", out)
 	}
 }

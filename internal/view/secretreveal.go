@@ -7,6 +7,7 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/14f3v/kubectl-tui/internal/k8s"
@@ -120,16 +121,22 @@ func (p *secretRevealPage) View(width, height int) string {
 			marker = t.AccentText.Render("▶ ")
 			nameStyle = t.Base
 		}
-		var val string
-		if it.revealed {
-			val = t.Base.Render(trunc(strings.ReplaceAll(string(it.value), "\n", "⏎"), valWidth))
-		} else {
-			val = t.Faint.Render(strings.Repeat("•", min(len(it.value), 16)))
+		head := marker + nameStyle.Render(pad(it.key, 24)) + t.Faint.Render(pad(strconv.Itoa(len(it.value)), 8))
+		if !it.revealed {
+			b.WriteString(head + t.Faint.Render(strings.Repeat("•", min(len(it.value), 16))) + "\n")
+			continue
 		}
-		b.WriteString(marker +
-			nameStyle.Render(pad(it.key, 24)) +
-			t.Faint.Render(pad(strconv.Itoa(len(it.value)), 8)) +
-			val + "\n")
+		// A revealed value wraps to the VALUE column instead of being cut off
+		// at the screen edge: a long value flows onto continuation rows
+		// aligned under the VALUE column.
+		segs := strings.Split(ansi.Wrap(strings.ReplaceAll(string(it.value), "\n", "⏎"), valWidth, ""), "\n")
+		for j, seg := range segs {
+			row := head
+			if j > 0 {
+				row = "  " + pad("", 24) + pad("", 8)
+			}
+			b.WriteString(row + t.Base.Render(seg) + "\n")
+		}
 	}
 	b.WriteString("\n" + t.Faint.Render("  enter reveal/hide · esc back"))
 	return b.String()
