@@ -163,8 +163,13 @@ func (p *resourcePage) Summary() Summary {
 func (p *resourcePage) Keys() []key.Binding {
 	keys := []key.Binding{
 		keyEnter, keyDescribe, keyLogs, keyShell, keyYAML,
-		keyEdit, keyLabel, keyDelete, keyKill, keyPortFwd, keySelect, keySortNext, keySortDir,
 	}
+	// The generic edit entries stay off kinds the registry marks read-only
+	// (#46: APIService is curated by kube-aggregator, not us).
+	if _, ok := p.editableInfo(); ok {
+		keys = append(keys, keyEdit, keyLabel)
+	}
+	keys = append(keys, keyDelete, keyKill, keyPortFwd, keySelect, keySortNext, keySortDir)
 	// Workload-only actions are advertised only where they apply.
 	if scale.Scalable(p.kind) {
 		keys = append(keys, keyScale)
@@ -188,6 +193,15 @@ func (p *resourcePage) Keys() []key.Binding {
 // workloads and bare pods).
 func (p *resourcePage) settable() bool {
 	return p.kind == "pods" || scale.Scalable(p.kind) || rollout.Restartable(p.kind)
+}
+
+// editableInfo is the registry entry when the generic edit paths — the e
+// full-spec edit and the L label/annotate prompts — apply to this kind. Kinds
+// the registry marks read-only (APIService, #46: view and delete only) have
+// none.
+func (p *resourcePage) editableInfo() (k8s.ResourceInfo, bool) {
+	info, ok := k8s.ResourceFor(p.kind)
+	return info, ok && !info.ReadOnly
 }
 
 func (p *resourcePage) Update(m tea.Msg) (Page, tea.Cmd) {
@@ -378,6 +392,9 @@ func (p *resourcePage) setAction() tea.Cmd {
 func (p *resourcePage) labelAction() tea.Cmd {
 	if p.sess.ReadOnly {
 		return toast("read-only mode: mutations are disabled", msg.LevelWarn)
+	}
+	if _, ok := p.editableInfo(); !ok {
+		return toast("label/annotate not supported for "+p.kind, msg.LevelError)
 	}
 	row, ok := p.table.Selected()
 	if !ok {
@@ -716,7 +733,7 @@ func (p *resourcePage) editAction() tea.Cmd {
 	if !ok {
 		return nil
 	}
-	info, ok := k8s.ResourceFor(p.kind)
+	info, ok := p.editableInfo()
 	if !ok {
 		return toast("edit not supported for "+p.kind, msg.LevelError)
 	}

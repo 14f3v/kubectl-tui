@@ -9,6 +9,10 @@ type ResourceInfo struct {
 	GVR        schema.GroupVersionResource
 	Namespaced bool
 	Kind       string // singular Kind, e.g. "Pod"
+	// ReadOnly marks kinds whose spec the generic edit paths must not touch:
+	// they are browsed, described and deleted, but curated elsewhere
+	// (APIService is kube-aggregator's; #46 keeps editing it a non-goal).
+	ReadOnly bool
 }
 
 // resources is the single registry mapping our kind keys to their GVR + scope.
@@ -75,8 +79,9 @@ var resources = map[string]ResourceInfo{
 	"volumeattachments":                 {GVR: schema.GroupVersionResource{Group: "storage.k8s.io", Version: "v1", Resource: "volumeattachments"}, Namespaced: false, Kind: "VolumeAttachment"},
 	"csistoragecapacities":              {GVR: schema.GroupVersionResource{Group: "storage.k8s.io", Version: "v1", Resource: "csistoragecapacities"}, Namespaced: true, Kind: "CSIStorageCapacity"},
 
-	// APIService (#46) — kube-aggregator; cluster-scoped.
-	"apiservices": {GVR: schema.GroupVersionResource{Group: "apiregistration.k8s.io", Version: "v1", Resource: "apiservices"}, Namespaced: false, Kind: "APIService"},
+	// APIService (#46) — kube-aggregator; cluster-scoped, and its spec is the
+	// aggregator's to curate, so the generic edit paths stay off it.
+	"apiservices": {GVR: schema.GroupVersionResource{Group: "apiregistration.k8s.io", Version: "v1", Resource: "apiservices"}, Namespaced: false, Kind: "APIService", ReadOnly: true},
 }
 
 // ResourceFor returns the ResourceInfo for a kind key, or ok=false if unknown.

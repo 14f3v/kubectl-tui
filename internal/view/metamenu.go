@@ -101,7 +101,7 @@ func (p *metaMenuPage) prompt(title string, annotation bool) tea.Cmd {
 					body = metaedit.LabelPatch(key, value, remove)
 				}
 				info, ok := k8s.ResourceFor(p.kind)
-				if !ok {
+				if !ok || info.ReadOnly {
 					return msg.Toast{Text: "not supported for " + p.kind, Level: msg.LevelError}
 				}
 				if err := metaedit.Apply(p.sess.Context(), p.sess.Dyn, info.GVR, info.Namespaced, p.namespace, p.name, body); err != nil {
