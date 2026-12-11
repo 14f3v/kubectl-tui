@@ -44,7 +44,7 @@ func TestConfigMapLongValueReadableInYamlView(t *testing.T) {
 		m := &Model{theme: style.Default(), width: width, height: 24, sess: &k8s.Session{}}
 		m.pages = []view.Page{view.NewTextView("big-values · yaml", y, style.Default())}
 
-		m.handleKey(textKey('G')) // jump to the bottom of the page
+		m.handleKey(textKey('G'))              // jump to the bottom of the page
 		out := ansi.Strip(m.renderContent(24)) // the content path that clips lines to the width
 		for i, ln := range strings.Split(out, "\n") {
 			if w := ansi.StringWidth(ln); w > width {
