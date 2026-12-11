@@ -9,6 +9,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/14f3v/kubectl-tui/internal/clusters"
 	"github.com/14f3v/kubectl-tui/internal/k8s"
@@ -125,6 +126,16 @@ type TextView struct {
 	matched []int          // line indices matching the active filter
 	matchAt int            // index into matched of the current match
 
+	// Wrapped display rows: the viewport counts rows, not lines, so a value
+	// wider than the terminal scrolls within itself instead of being clipped
+	// at the screen edge (the reported long-value bug). rows is nil between
+	// a change and the render that rebuilds it.
+	wrapWidth int      // width rows were last wrapped at; 0 = never
+	rows      []string // wrapped rows, ANSI intact
+	rowLine   []int    // v.lines index each row came from
+	center    int      // line whose current match the viewport centers on next render, or -1
+	bottom    bool     // G pressed: put the viewport on the last row
+
 	matchStyle lipgloss.Style // every match
 	curStyle   lipgloss.Style // the match n/N is currently on
 }
@@ -135,6 +146,7 @@ func NewTextView(title, content string, theme style.Theme) *TextView {
 		title:      title,
 		theme:      theme,
 		lines:      strings.Split(content, "\n"),
+		center:     -1,
 		matchStyle: lipgloss.NewStyle().Foreground(theme.Pal.Bg).Background(theme.Pal.Warn),
 		curStyle:   lipgloss.NewStyle().Foreground(theme.Pal.Bg).Background(theme.Pal.Accent).Bold(true),
 	}
@@ -165,6 +177,7 @@ func (v *TextView) Keys() []key.Binding {
 // a case-insensitive substring. An unparseable regex matches nothing.
 func (v *TextView) SetFilter(f string) {
 	v.filter = f
+	v.rows = nil // the highlights change, so the rows are rebuilt on render
 	v.matched = v.matched[:0]
 	v.matchAt = 0
 	v.needle = ""
@@ -191,7 +204,7 @@ func (v *TextView) SetFilter(f string) {
 		}
 	}
 	if len(v.matched) > 0 {
-		v.scrollTo(v.matched[0])
+		v.center = v.matched[0]
 	}
 }
 
@@ -276,7 +289,9 @@ func (v *TextView) Update(m tea.Msg) (Page, tea.Cmd) {
 	case "g", "home":
 		v.offset = 0
 	case "G", "end":
-		v.offset = v.maxOffset()
+		// The wrapped row count is only known once the lines are wrapped, so
+		// remember the intent and let View apply it.
+		v.bottom = true
 	case "enter", "n":
 		v.jumpMatch(1)
 	case "N":
@@ -295,6 +310,17 @@ func (v *TextView) View(width, height int) string {
 		}
 	}
 	v.height = body
+	v.wrap(width)
+	if v.bottom {
+		v.offset = v.maxOffset()
+		v.bottom = false
+	}
+	if v.center >= 0 {
+		if row := v.centerRow(v.center); row >= 0 {
+			v.offset = row - v.height/2
+		}
+		v.center = -1
+	}
 	if v.offset > v.maxOffset() {
 		v.offset = v.maxOffset()
 	}
@@ -302,20 +328,12 @@ func (v *TextView) View(width, height int) string {
 		v.offset = 0
 	}
 	end := v.offset + body
-	if end > len(v.lines) {
-		end = len(v.lines)
-	}
-	cur := -1
-	if len(v.matched) > 0 {
-		cur = v.matched[v.matchAt]
+	if end > len(v.rows) {
+		end = len(v.rows)
 	}
 	rendered := make([]string, 0, end-v.offset)
 	for i := v.offset; i < end; i++ {
-		ln := v.lines[i]
-		if filtering {
-			ln = v.highlight(ln, i == cur)
-		}
-		rendered = append(rendered, ln)
+		rendered = append(rendered, v.rows[i])
 	}
 	out := strings.Join(rendered, "\n")
 	if filtering {
@@ -324,19 +342,75 @@ func (v *TextView) View(width, height int) string {
 	return out
 }
 
-func (v *TextView) scroll(delta int) {
-	v.offset += delta
-	if v.offset < 0 {
-		v.offset = 0
+// wrap builds the display rows for the given width. A line wider than the
+// terminal is wrapped with x/ansi, which is ANSI-aware so the filter
+// highlights survive and knows display width, so wide runes wrap correctly;
+// a line that fits passes through unchanged, byte for byte. rowLine records
+// the logical line each row came from so match jumps land on the right row.
+func (v *TextView) wrap(width int) {
+	if width < 1 {
+		width = 1
 	}
-	if v.offset > v.maxOffset() {
-		v.offset = v.maxOffset()
+	if v.wrapWidth == width && v.rows != nil {
+		return
+	}
+	v.wrapWidth = width
+	v.rows = make([]string, 0, len(v.lines))
+	v.rowLine = v.rowLine[:0]
+	cur := -1
+	if len(v.matched) > 0 {
+		cur = v.matched[v.matchAt]
+	}
+	filtering := v.filter != ""
+	for i, ln := range v.lines {
+		if filtering {
+			ln = v.highlight(ln, i == cur)
+		}
+		if ansi.StringWidth(ln) <= width {
+			v.rows = append(v.rows, ln)
+			v.rowLine = append(v.rowLine, i)
+			continue
+		}
+		for _, seg := range strings.Split(ansi.Wrap(ln, width, ""), "\n") {
+			v.rows = append(v.rows, seg)
+			v.rowLine = append(v.rowLine, i)
+		}
 	}
 }
 
-func (v *TextView) scrollTo(line int) {
-	// Center the target line in the viewport when possible.
-	v.offset = line - v.height/2
+// rowOf is the first display row of a logical line, or -1 before the rows
+// have been built.
+func (v *TextView) rowOf(line int) int {
+	for i, l := range v.rowLine {
+		if l == line {
+			return i
+		}
+	}
+	return -1
+}
+
+// centerRow is the wrapped row that holds the start of the current match on a
+// line: the line's first row plus the rows its text before the match fills.
+// Wrapping the prefix with the same wrapper counts those rows exactly — a
+// plain width division would drift whenever a hyphen or space break lands
+// early. The highlight is applied after wrapping and adds no cells, so the
+// raw prefix measures the same as the highlighted one.
+func (v *TextView) centerRow(line int) int {
+	row := v.rowOf(line)
+	if row < 0 || v.wrapWidth < 1 {
+		return row
+	}
+	ln := v.lines[line]
+	r := v.matchRanges(ln)
+	if len(r) == 0 {
+		return row
+	}
+	before := strings.Split(ansi.Wrap(ln[:r[0][0]], v.wrapWidth, ""), "\n")
+	return row + len(before) - 1
+}
+
+func (v *TextView) scroll(delta int) {
+	v.offset += delta
 	if v.offset < 0 {
 		v.offset = 0
 	}
@@ -350,14 +424,15 @@ func (v *TextView) jumpMatch(dir int) {
 		return
 	}
 	v.matchAt = (v.matchAt + dir + len(v.matched)) % len(v.matched)
-	v.scrollTo(v.matched[v.matchAt])
+	v.rows = nil // the current-match highlight moved; rebuild on render
+	v.center = v.matched[v.matchAt]
 }
 
 func (v *TextView) maxOffset() int {
 	if v.height <= 0 {
 		return 0
 	}
-	m := len(v.lines) - v.height
+	m := len(v.rows) - v.height
 	if m < 0 {
 		return 0
 	}
