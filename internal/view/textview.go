@@ -133,7 +133,7 @@ type TextView struct {
 	wrapWidth int      // width rows were last wrapped at; 0 = never
 	rows      []string // wrapped rows, ANSI intact
 	rowLine   []int    // v.lines index each row came from
-	center    int      // line to center the viewport on at next render, or -1
+	center    int      // line whose current match the viewport centers on next render, or -1
 	bottom    bool     // G pressed: put the viewport on the last row
 
 	matchStyle lipgloss.Style // every match
@@ -316,7 +316,7 @@ func (v *TextView) View(width, height int) string {
 		v.bottom = false
 	}
 	if v.center >= 0 {
-		if row := v.rowOf(v.center); row >= 0 {
+		if row := v.centerRow(v.center); row >= 0 {
 			v.offset = row - v.height/2
 		}
 		v.center = -1
@@ -387,6 +387,26 @@ func (v *TextView) rowOf(line int) int {
 		}
 	}
 	return -1
+}
+
+// centerRow is the wrapped row that holds the start of the current match on a
+// line: the line's first row plus the rows its text before the match fills.
+// Wrapping the prefix with the same wrapper counts those rows exactly — a
+// plain width division would drift whenever a hyphen or space break lands
+// early. The highlight is applied after wrapping and adds no cells, so the
+// raw prefix measures the same as the highlighted one.
+func (v *TextView) centerRow(line int) int {
+	row := v.rowOf(line)
+	if row < 0 || v.wrapWidth < 1 {
+		return row
+	}
+	ln := v.lines[line]
+	r := v.matchRanges(ln)
+	if len(r) == 0 {
+		return row
+	}
+	before := strings.Split(ansi.Wrap(ln[:r[0][0]], v.wrapWidth, ""), "\n")
+	return row + len(before) - 1
 }
 
 func (v *TextView) scroll(delta int) {
