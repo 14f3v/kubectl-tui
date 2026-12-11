@@ -97,13 +97,15 @@ func (p *secretRevealPage) Update(m tea.Msg) (Page, tea.Cmd) {
 	case "j", "down":
 		if p.cursor < len(p.items)-1 {
 			p.cursor++
+			// Follow only on a real move: a no-op j/k must not snap the
+			// window back to the key row and lose a mid-value reading position.
+			p.followCursor()
 		}
-		p.followCursor()
 	case "k", "up":
 		if p.cursor > 0 {
 			p.cursor--
+			p.followCursor()
 		}
-		p.followCursor()
 	case "pgdown", "ctrl+f":
 		p.scroll(p.pageStep())
 	case "pgup", "ctrl+b":
