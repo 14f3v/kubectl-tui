@@ -79,6 +79,9 @@ var groupKinds = map[string]schema.GroupKind{
 	"csinodes":                          {Group: "storage.k8s.io", Kind: "CSINode"},
 	"volumeattachments":                 {Group: "storage.k8s.io", Kind: "VolumeAttachment"},
 	"csistoragecapacities":              {Group: "storage.k8s.io", Kind: "CSIStorageCapacity"},
+
+	// APIService (#46).
+	"apiservices": {Group: "apiregistration.k8s.io", Kind: "APIService"},
 }
 
 // GroupKindFor returns the GroupKind for a kind key.
@@ -120,7 +123,12 @@ func render(obj any) (string, *secretValues, error) {
 	}
 	clone := ro.DeepCopyObject()
 	if clone.GetObjectKind().GroupVersionKind().Empty() {
-		if gvks, _, err := scheme.Scheme.ObjectKinds(clone); err == nil && len(gvks) > 0 {
+		gvks, _, err := scheme.Scheme.ObjectKinds(clone)
+		if err != nil || len(gvks) == 0 {
+			// kube-aggregator's types are not in client-go's scheme; try theirs.
+			gvks, _, err = aggregatorScheme.ObjectKinds(clone)
+		}
+		if err == nil && len(gvks) > 0 {
 			clone.GetObjectKind().SetGroupVersionKind(gvks[0])
 		}
 	}
@@ -150,6 +158,13 @@ func Describe(cfg *rest.Config, kind, namespace, name string) (string, error) {
 			return "", err
 		}
 		d = secretDescriber(cs)
+	} else if gk == (schema.GroupKind{Group: "apiregistration.k8s.io", Kind: "APIService"}) {
+		// kubectl has no describer for APIService; see apiservice.go.
+		ad, err := apiServiceDescriber(cfg)
+		if err != nil {
+			return "", err
+		}
+		d = ad
 	} else if d, ok = describe.DescriberFor(gk, cfg); !ok {
 		return "", fmt.Errorf("no describer for %s", gk.Kind)
 	}

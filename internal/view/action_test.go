@@ -218,3 +218,54 @@ func TestDeleteTargetsMarkedRowsOtherwiseTheCursorRow(t *testing.T) {
 		t.Error("a bulk delete confirm is not marked dangerous")
 	}
 }
+
+// advertised returns the help keys a page shows, for the entry-gate tests.
+func advertised(p *resourcePage) map[string]string {
+	keys := map[string]string{}
+	for _, b := range p.Keys() {
+		h := b.Help()
+		if h.Key != "" {
+			keys[h.Key] = h.Desc
+		}
+	}
+	return keys
+}
+
+// #46 non-goal: a registry-read-only kind is browse, describe and delete only.
+// The generic edit (e) and label/annotate (L) entries must neither be
+// advertised on the page nor act when invoked — kube-aggregator owns an
+// APIService's spec, so editing one from here would fight the aggregator.
+func TestReadOnlyKindHasNoGenericEditEntries(t *testing.T) {
+	p := actionPage(t, "apiservices", false)
+	for key, desc := range advertised(p) {
+		if key == "e" || key == "L" {
+			t.Errorf("apiservices advertises %q (%s); read-only kinds must not", key, desc)
+		}
+	}
+	if got := runToast(p.editAction()); !strings.Contains(got, "edit not supported") {
+		t.Errorf("edit on apiservices: %q, want an edit-not-supported refusal", got)
+	}
+	if got := runToast(p.labelAction()); !strings.Contains(got, "not supported") {
+		t.Errorf("label/annotate on apiservices: %q, want a not-supported refusal", got)
+	}
+}
+
+// The mirror of the gate: an ordinary kind keeps both generic edit entries,
+// advertised and working.
+func TestEditableKindKeepsGenericEditEntries(t *testing.T) {
+	p := actionPage(t, "configmaps", false)
+	keys := advertised(p)
+	if keys["e"] != "edit" {
+		t.Errorf("configmaps lost the e edit entry (has %q)", keys["e"])
+	}
+	if keys["L"] != "label/annotate" {
+		t.Errorf("configmaps lost the L label/annotate entry (has %q)", keys["L"])
+	}
+	cmd := p.labelAction()
+	if cmd == nil {
+		t.Fatal("labelAction returned nil for an editable kind")
+	}
+	if _, ok := cmd().(PushMsg); !ok {
+		t.Errorf("labelAction on configmaps produced %T, want the meta menu push", cmd())
+	}
+}

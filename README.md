@@ -324,6 +324,7 @@ The secrets table only shows the type and data-key count. `enter` opens a reveal
 | `:crds` | `crd` | CustomResourceDefinitions |
 | `:<plural>.<group>` | — | Any resource by GVR (e.g. `certificates.cert-manager.io`) |
 | `:certificatesigningrequests` | `csr` | CSRs (`a` approve / `x` deny) |
+| `:apiservices` | `apiservice` | APIServices (kube-aggregator) |
 | `:apply` | `create` | Apply YAML from `$EDITOR` (dry-run diff first) |
 | `:nodetop` | `topnodes` | Node CPU/memory usage |
 | `:explain <kind[.field]>` | `exp` | OpenAPI field docs (e.g. `:explain pod.spec.containers`) |
@@ -333,7 +334,7 @@ The secrets table only shows the type and data-key count. `enter` opens a reveal
 | `:tenants` | `tnt` | Capsule tenant dashboard |
 | `:q` | `quit`, `exit` | Quit |
 
-> Every built-in kind has a command — beyond those above, that includes `:priorityclasses` (`pc`), `:runtimeclasses`, `:ingressclasses`, `:leases`, and the admission (`:vwc`, `:mwc`, `:vap`, …), flow-control (`:flowschemas`, `:prioritylevelconfigurations`), and CSI-internal (`:csidrivers`, `:csinodes`, `:volumeattachments`, `:csistoragecapacities`) kinds. Press `:` and start typing — the palette suggests matches.
+> Every built-in kind has a command — beyond those above, that includes `:priorityclasses` (`pc`), `:runtimeclasses`, `:ingressclasses`, `:leases`, the admission (`:vwc`, `:mwc`, `:vap`, …), flow-control (`:flowschemas`, `:prioritylevelconfigurations`), CSI-internal (`:csidrivers`, `:csinodes`, `:volumeattachments`, `:csistoragecapacities`), and kube-aggregator (`:apiservices`) kinds. Press `:` and start typing — the palette suggests matches.
 
 ### Global keys
 
