@@ -37,6 +37,8 @@ import (
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+	apiregistrationv1 "k8s.io/kube-aggregator/pkg/apis/apiregistration/v1"
+	aggregator "k8s.io/kube-aggregator/pkg/client/clientset_generated/clientset"
 	metricsclient "k8s.io/metrics/pkg/client/clientset/versioned"
 
 	// Blank import registers the legacy auth providers (gcp/azure/oidc). Exec
@@ -67,6 +69,7 @@ type Session struct {
 	Dyn      dynamic.Interface
 	Disco    discovery.DiscoveryInterface
 	Metrics  metricsclient.Interface // nil if the metrics client cannot be built
+	Agg      aggregator.Interface    // kube-aggregator clientset (apiservices), which the core clientset does not serve
 	Engine   *engine.Engine
 	Forwards *portfwd.Manager
 	Identity Identity
@@ -153,6 +156,10 @@ func NewSession(parent context.Context, ref ClusterRef, opts Options) (*Session,
 	if err != nil {
 		return nil, fmt.Errorf("build clientset: %w", err)
 	}
+	agg, err := aggregator.NewForConfig(restCfg)
+	if err != nil {
+		return nil, fmt.Errorf("build aggregator clientset: %w", err)
+	}
 	dyn, err := dynamic.NewForConfig(restCfg)
 	if err != nil {
 		return nil, fmt.Errorf("build dynamic client: %w", err)
@@ -166,6 +173,7 @@ func NewSession(parent context.Context, ref ClusterRef, opts Options) (*Session,
 	s := &Session{
 		RestCfg: restCfg,
 		CS:      cs,
+		Agg:     agg,
 		Dyn:     dyn,
 		Disco:   cs.Discovery(),
 		Metrics: metrics,
@@ -271,6 +279,7 @@ func (s *Session) registerFactories() {
 	coordination := s.CS.CoordinationV1().RESTClient()
 	admission := s.CS.AdmissionregistrationV1().RESTClient()
 	flow := s.CS.FlowcontrolV1().RESTClient()
+	apireg := s.Agg.ApiregistrationV1().RESTClient()
 
 	reg := func(kind, resource string, warm bool, getter cache.Getter, example runtime.Object, clusterScoped bool) {
 		s.Engine.Register(kind, warm, func(sink engine.Sink, ns string) *engine.ViewStore {
@@ -347,6 +356,9 @@ func (s *Session) registerFactories() {
 	reg("csinodes", "csinodes", false, storage, &storagev1.CSINode{}, true)
 	reg("volumeattachments", "volumeattachments", false, storage, &storagev1.VolumeAttachment{}, true)
 	reg("csistoragecapacities", "csistoragecapacities", false, storage, &storagev1.CSIStorageCapacity{}, false)
+
+	// APIService (#46) — cluster-scoped, served by the kube-aggregator.
+	reg("apiservices", "apiservices", false, apireg, &apiregistrationv1.APIService{}, true)
 }
 
 // nsOrAll maps an empty namespace to the all-namespaces sentinel.

@@ -74,6 +74,9 @@ var resources = map[string]ResourceInfo{
 	"csinodes":                          {GVR: schema.GroupVersionResource{Group: "storage.k8s.io", Version: "v1", Resource: "csinodes"}, Namespaced: false, Kind: "CSINode"},
 	"volumeattachments":                 {GVR: schema.GroupVersionResource{Group: "storage.k8s.io", Version: "v1", Resource: "volumeattachments"}, Namespaced: false, Kind: "VolumeAttachment"},
 	"csistoragecapacities":              {GVR: schema.GroupVersionResource{Group: "storage.k8s.io", Version: "v1", Resource: "csistoragecapacities"}, Namespaced: true, Kind: "CSIStorageCapacity"},
+
+	// APIService (#46) — kube-aggregator; cluster-scoped.
+	"apiservices": {GVR: schema.GroupVersionResource{Group: "apiregistration.k8s.io", Version: "v1", Resource: "apiservices"}, Namespaced: false, Kind: "APIService"},
 }
 
 // ResourceFor returns the ResourceInfo for a kind key, or ok=false if unknown.

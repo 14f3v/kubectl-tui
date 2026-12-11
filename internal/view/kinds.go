@@ -75,6 +75,9 @@ func init() {
 	registerKind("csinodes", []string{"csinode", "csinodes"}, "CSI nodes")
 	registerKind("volumeattachments", []string{"volumeattachment", "volumeattachments"}, "volume attachments")
 	registerKind("csistoragecapacities", []string{"csistoragecapacity", "csistoragecapacities"}, "CSI storage capacities")
+
+	// APIService (#46) — the last built-in kind, from the kube-aggregator.
+	registerKind("apiservices", []string{"apiservice", "apiservices"}, "aggregated API services")
 }
 
 // registerKind wires a generic resource page (title == kind) for kinds whose
