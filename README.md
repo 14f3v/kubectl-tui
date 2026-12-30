@@ -271,7 +271,7 @@ Open with `l`. On a **workload**, logs from all matching pods are merged with co
 - **Cordon** / **Uncordon** — mark (un)schedulable.
 - **Drain** — cordon, then evict pods (DaemonSet-owned and mirror pods are skipped). Confirm-gated.
 - **Taint** — add or remove a taint.
-- **Debug** — a shell in a privileged pod on the node, for a node you have no SSH access to. Confirm-gated.
+- **Debug** (also `D` on the node) — a shell in a privileged pod on the node, for a node you have no SSH access to. The host's files are at `/host`; `chroot /host` gives you the node's own tools. It asks which image to start from and suggests one with a shell that the node already holds, so it also works where nodes cannot reach a public registry. `esc` cancels while the pod starts. The pod is removed when you leave the shell, when you cancel, and when it cannot start; one still pulling after 2 minutes is left, and named.
 
 #### SSH
 

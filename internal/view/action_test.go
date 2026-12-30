@@ -85,6 +85,7 @@ func TestEveryMutatingActionRefusesInReadOnlyMode(t *testing.T) {
 		{"ssh", "nodes", func(p *resourcePage) tea.Cmd { return p.shellAction() }},
 		{"copy", "pods", func(p *resourcePage) tea.Cmd { return p.copyAction() }},
 		{"debug", "pods", func(p *resourcePage) tea.Cmd { return p.debugAction() }},
+		{"node debug", "nodes", func(p *resourcePage) tea.Cmd { return p.debugAction() }},
 		{"port-forward", "pods", func(p *resourcePage) tea.Cmd { return p.portForwardAction() }},
 		{"label", "pods", func(p *resourcePage) tea.Cmd { return p.labelAction() }},
 		{"set", "pods", func(p *resourcePage) tea.Cmd { return p.setAction() }},
