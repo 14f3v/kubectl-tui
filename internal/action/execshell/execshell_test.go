@@ -1,6 +1,7 @@
 package execshell
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -31,6 +32,22 @@ func TestDefaultShellFallsBackSafely(t *testing.T) {
 	// not exist), so a shell anywhere on PATH is found.
 	if defaultShell[0] != "sh" {
 		t.Fatalf("default shell outer interpreter = %q, want PATH-resolved \"sh\"", defaultShell[0])
+	}
+}
+
+// TestHandoff pins what a session writes around the remote program: a cleared
+// screen and the banner before it, mouse reporting off after it. The screen is
+// cleared without \x1b[3J, which would also wipe the user's own scrollback.
+func TestHandoff(t *testing.T) {
+	var out bytes.Buffer
+	restore := Handoff(&out, "connecting to n1")
+	if got, want := out.String(), "\x1b[2J\x1b[Hconnecting to n1"+bannerNewline; got != want {
+		t.Fatalf("Handoff wrote %q, want %q", got, want)
+	}
+	out.Reset()
+	restore()
+	if got, want := out.String(), "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l"; got != want {
+		t.Fatalf("restore wrote %q, want %q", got, want)
 	}
 }
 

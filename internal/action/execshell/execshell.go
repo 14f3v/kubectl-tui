@@ -123,23 +123,12 @@ func (c *Cmd) Run() (retErr error) {
 		}
 	}
 
-	// The TUI has already released the terminal (cooked mode), so it still shows the
-	// old scrollback under a blank gap while the exec stream dials the cluster. Give
-	// the shell a fresh screen: clear the visible area and home the cursor (like
-	// `clear`, but WITHOUT the \x1b[3J that would also wipe the user's pre-kubetui
-	// scrollback), then print a connecting line so the handoff reads as intentional.
-	// It scrolls away under the shell's first output. (No "exited" line: Bubble Tea
-	// re-enters the alt-screen the moment Run returns and would wipe it instantly.)
 	target := c.pod
 	if c.container != "" {
 		target = c.pod + "/" + c.container
 	}
-	// On Windows the console Bubble Tea handed back may not interpret escapes at
-	// all, so turn VT output on before the first one is written, and put the
-	// console's own mode back when the shell is done.
-	restoreOutput := enableVTOutput(out)
-	defer restoreOutput()
-	fmt.Fprintf(out, "\x1b[2J\x1b[H⏳ connecting to %s/%s…"+bannerNewline, c.namespace, target)
+	restore := Handoff(out, fmt.Sprintf("⏳ connecting to %s/%s…", c.namespace, target))
+	defer restore()
 
 	err = tty.Safe(func() error {
 		// Safe has made the console raw by now; on Windows that raw mode still
@@ -158,14 +147,36 @@ func (c *Cmd) Run() (retErr error) {
 			TerminalSizeQueue: sizeQueue,
 		})
 	})
-	// A program in the pod that turned mouse reporting on (vim with mouse=a, htop,
-	// mc) turns it off on a clean exit, but not when the session is cut short by
-	// Ctrl+Break, a dropped connection or a killed pod. Bubble Tea only resets the
-	// mouse modes it set itself, and kubetui sets none, so switch them off here,
-	// while VT output is still on. Otherwise text selection stops working in the
-	// TUI and the user's own shell gets mouse escapes after kubetui exits.
-	fmt.Fprint(out, mouseReportingOff)
 	return sessionErr(ctx, err)
+}
+
+// Handoff readies a released terminal for a remote session: VT output on, screen
+// cleared, banner printed. restore turns mouse reporting off and puts the console's
+// own mode back; it must run before Bubble Tea takes the terminal again.
+//
+// The TUI has already released the terminal (cooked mode), so it still shows the old
+// scrollback under a blank gap while the session is being set up. Give it a fresh
+// screen: clear the visible area and home the cursor (like `clear`, but WITHOUT the
+// \x1b[3J that would also wipe the user's pre-kubetui scrollback), then print the
+// banner so the handoff reads as intentional. It scrolls away under the session's
+// first output. (No "exited" line: Bubble Tea re-enters the alt-screen the moment Run
+// returns and would wipe it instantly.)
+func Handoff(out io.Writer, banner string) (restore func()) {
+	// On Windows the console Bubble Tea handed back may not interpret escapes at
+	// all, so turn VT output on before the first one is written, and put the
+	// console's own mode back when the session is done.
+	restoreOutput := enableVTOutput(out)
+	fmt.Fprint(out, "\x1b[2J\x1b[H"+banner+bannerNewline)
+	return func() {
+		// A remote program that turned mouse reporting on (vim with mouse=a, htop,
+		// mc) turns it off on a clean exit, but not when the session is cut short by
+		// Ctrl+Break, a dropped connection or a killed pod. Bubble Tea only resets the
+		// mouse modes it set itself, and kubetui sets none, so switch them off here,
+		// while VT output is still on. Otherwise text selection stops working in the
+		// TUI and the user's own shell gets mouse escapes after kubetui exits.
+		fmt.Fprint(out, mouseReportingOff)
+		restoreOutput()
+	}
 }
 
 // mouseReportingOff resets X10/normal (1000), button-event (1002) and any-event
