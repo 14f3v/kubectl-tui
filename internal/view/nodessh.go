@@ -17,44 +17,60 @@ import (
 // nodes their ssh config does not know. It is keyed by node UID, since node names
 // repeat between clusters. A nil one remembers nothing.
 type SSHAnswers struct {
-	mu   sync.Mutex
-	dest map[types.UID]string
-	user string // the answer typed last, when it was only a user
+	mu     sync.Mutex
+	byNode map[types.UID]sshAnswer
+	user   string // the answer given last, when it was only a user
+}
+
+// sshAnswer is an answer as it was typed. The destination is worked out anew each
+// time, since a node's address can change.
+type sshAnswer struct {
+	text   string
+	failed bool // a session with it failed, so ask again
 }
 
 // NewSSHAnswers returns an empty memory.
-func NewSSHAnswers() *SSHAnswers { return &SSHAnswers{dest: map[types.UID]string{}} }
+func NewSSHAnswers() *SSHAnswers { return &SSHAnswers{byNode: map[types.UID]sshAnswer{}} }
 
-func (a *SSHAnswers) get(node types.UID) (dest, lastUser string) {
+// get returns the answer to use for a node, or with ask set, the one to offer when
+// asking: what was typed for this node before, or else the user typed last.
+func (a *SSHAnswers) get(node types.UID) (answer string, ask bool) {
 	if a == nil {
-		return "", ""
+		return "", true
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.dest[node], a.user
+	if known, ok := a.byNode[node]; ok {
+		return known.text, known.failed
+	}
+	return a.user, true
 }
 
-func (a *SSHAnswers) remember(node types.UID, dest, answer string) {
+func (a *SSHAnswers) remember(node types.UID, answer string) {
 	if a == nil {
 		return
 	}
+	answer = strings.TrimSpace(answer)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.dest[node] = dest
+	a.byNode[node] = sshAnswer{text: answer}
 	if !strings.Contains(answer, "@") {
-		a.user = strings.TrimSpace(answer)
+		a.user = answer
 	}
 }
 
-// forget drops the answer for a node, so that a mistyped user is asked for again
-// rather than tried until kubetui restarts.
-func (a *SSHAnswers) forget(node types.UID) {
+// failed has a node asked about again, so that a mistyped user can be corrected
+// without restarting kubetui.
+func (a *SSHAnswers) failed(node types.UID) {
 	if a == nil {
 		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	delete(a.dest, node)
+	if known, ok := a.byNode[node]; ok {
+		known.failed = true
+		a.byNode[node] = known
+	}
 }
 
 // nodeSSH opens an SSH session on a node with the user's own ssh: straight away
@@ -76,30 +92,32 @@ func nodeSSH(d Deps, node string) tea.Cmd {
 		if !ok {
 			return msg.Toast{Text: node + " is no longer in the cache", Level: msg.LevelWarn}
 		}
-		uid, addrs, answers := n.UID, nodeAddrs(n), d.SSHAnswers
-
-		known, lastUser := answers.get(uid)
-		if known != "" {
-			return sshRequest(known, answers, uid)
-		}
 		// Without a home folder there is no ssh config to read, so nothing matches.
 		home, _ := os.UserHomeDir()
+		addrs := nodeAddrs(n)
 		m := nodessh.LoadConfig(home).Find(node, addrs)
+		// The config goes before an earlier answer: adding an entry to it is how to
+		// make an answer permanent, or to correct one.
 		if m.Dest != "" && m.Elsewhere == "" {
-			return sshRequest(m.Dest, answers, uid)
+			return sshRequest(m.Dest, nil)
 		}
-		if len(addrs) == 0 {
-			return msg.Toast{Text: "ssh: " + node + " has no IP address, and your ssh config has no entry for it", Level: msg.LevelError}
+
+		addr, title := "", "SSH to "+node+" (it has no IP address)"
+		if len(addrs) > 0 {
+			addr, title = addrs[0], "SSH to "+node+" at "+addrs[0]
 		}
-		addr := addrs[0]
-		label := "User (or user@host)"
-		if m.Elsewhere != "" {
-			label = "Not using " + m.Dest + " from your ssh config: it is " + m.Elsewhere + ", not this node. " + label
+		answers, uid := d.SSHAnswers, n.UID
+		failed := func() { answers.failed(uid) }
+		answer, ask := answers.get(uid)
+		if !ask {
+			if dest, err := nodessh.Dest(answer, addr); err == nil {
+				return sshRequest(dest, failed)
+			}
 		}
 		return PromptRequest{
-			Title:   "SSH to " + node + " at " + addr,
-			Label:   label,
-			Initial: lastUser,
+			Title:   title,
+			Label:   sshPromptLabel(m, addr),
+			Initial: answer,
 			OneLine: true,
 			Validate: func(v string) error {
 				_, err := nodessh.Dest(v, addr)
@@ -110,16 +128,31 @@ func nodeSSH(d Deps, node string) tea.Cmd {
 				if err != nil {
 					return msg.Toast{Text: "ssh: " + err.Error(), Level: msg.LevelError}
 				}
-				answers.remember(uid, dest, v)
-				return sshRequest(dest, answers, uid)
+				answers.remember(uid, v)
+				return sshRequest(dest, failed)
 			},
 		}
 	}
 }
 
-// sshRequest hands the terminal to ssh, and reports a session that ssh itself
-// could not open or keep.
-func sshRequest(dest string, answers *SSHAnswers, node types.UID) ExecRequest {
+// sshPromptLabel says what to answer for a node the ssh config has no sure entry
+// for. A user alone is enough when the node has an address to go to.
+func sshPromptLabel(m nodessh.Match, addr string) string {
+	switch {
+	case m.Elsewhere != "" && addr != "":
+		return "Your ssh config has " + m.Dest + " at " + m.Elsewhere + ", which this node does not list. " +
+			"User, or user@" + m.Dest + " to use that entry"
+	case m.Elsewhere != "":
+		return "Your ssh config has " + m.Dest + " at " + m.Elsewhere + ". user@" + m.Dest + " to use that entry"
+	case addr != "":
+		return "User (or user@host)"
+	}
+	return "user@host"
+}
+
+// sshRequest hands the terminal to ssh. A session that ssh could not open or keep is
+// reported, after failed, if any, has run.
+func sshRequest(dest string, failed func()) ExecRequest {
 	return ExecRequest{
 		Label:   "ssh " + dest,
 		Command: nodessh.New(dest),
@@ -127,10 +160,26 @@ func sshRequest(dest string, answers *SSHAnswers, node types.UID) ExecRequest {
 			if err == nil {
 				return nil
 			}
-			answers.forget(node)
-			return msg.Toast{Text: "ssh " + dest + ": " + err.Error(), Level: msg.LevelError}
+			if failed != nil {
+				failed()
+			}
+			return msg.Toast{Text: sshFailure(dest, err.Error()), Level: msg.LevelError}
 		},
 	}
+}
+
+// sshFailure words a failed session for the toast, which is one line cut at the
+// screen's edge. ssh gives its reason last and mostly names the host itself, so the
+// destination is added only when it does not.
+func sshFailure(dest, reason string) string {
+	host := dest[strings.LastIndexByte(dest, '@')+1:]
+	switch {
+	case strings.HasPrefix(reason, "ssh: "):
+		return reason
+	case strings.Contains(reason, host):
+		return "ssh: " + reason
+	}
+	return "ssh " + dest + ": " + reason
 }
 
 // nodeAddrs is the node's IPs, those inside the cluster's network first.

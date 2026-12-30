@@ -267,7 +267,7 @@ Open with `l`. On a **workload**, logs from all matching pods are merged with co
 
 `enter` on a node opens a menu:
 
-- **SSH** (also `s` on the node) — open an SSH session on the node, and come back to the list when you leave it. See below.
+- **SSH** (also `s` on the node) — open an SSH session on the node, and come back to kubetui when you leave it. See below.
 - **Cordon** / **Uncordon** — mark (un)schedulable.
 - **Drain** — cordon, then evict pods (DaemonSet-owned and mirror pods are skipped). Confirm-gated.
 - **Taint** — add or remove a taint.
@@ -279,9 +279,9 @@ kubetui runs your own `ssh`, so your keys, agent, jump hosts, host-key checks an
 
 It connects straight away when your `~/.ssh/config` knows the node: by a `Host` entry with the node's name, by one with its IP, or by one whose `HostName` is its IP (so an entry you gave another name still works). After those it tries wildcard patterns such as `Host 10.0.*`; a bare `Host *` does not count.
 
-Otherwise it asks for the user and connects to the node's IP. Answer `user@host` to go somewhere else, or leave it empty to let `ssh` pick the user. The answer is kept until you quit kubetui, or until a connection with it fails; add an entry to `~/.ssh/config` to make it permanent. The same prompt appears when an entry has the node's name but another machine's IP, as happens when node names repeat between clusters. That entry is not used, and the prompt says so.
+Otherwise it asks for the user and connects to the node's IP. Answer `user@host` to go somewhere else, or leave it empty to let `ssh` pick the user. The answer is used until you quit kubetui; after a connection that failed, kubetui asks again with it filled in. Add an entry to `~/.ssh/config` to make it permanent. The same prompt appears when an entry has the node's name but an IP the node does not list, as happens when node names repeat between clusters. That entry is not used unless you answer `user@<entry>`, and the prompt says so.
 
-If `ssh` cannot connect, its reason is shown in kubetui once you are back on the list.
+If `ssh` cannot connect, kubetui shows its reason.
 
 ### Rollout history & undo
 

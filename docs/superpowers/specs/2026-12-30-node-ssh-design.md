@@ -25,13 +25,16 @@ another terminal. The user wants to pick the node in `:nodes` and be on it.
   answering `user@<entry>` uses it.)
 - **No match:** kubetui asks for the user, and connects to the node's IP. A
   `user@host` answer replaces the IP too; an empty one leaves the user to ssh.
-  The answer is remembered per node until kubetui quits, or until a connection
-  with it fails, and the user typed last pre-fills the next prompt.
+  The answer is remembered per node until kubetui quits; after a connection that
+  failed the node is asked about again, with its answer filled in. The user typed
+  last pre-fills the prompt for a new node. A trusted entry in `~/.ssh/config`
+  always goes before a remembered answer.
+- **A node with no IP** and no entry is asked about too, for a `user@host`.
 - The session is the user's own `ssh` program with the terminal handed over, as
   for `$EDITOR`: keys, agent, known_hosts, ProxyJump and password prompts are
-  ssh's. Leaving the session returns to the node list.
+  ssh's. Leaving the session returns to where it was opened.
 - **Failures** (unreachable, permission denied, host key changed) appear as an
-  error toast with ssh's own last line. The status of the last remote command is
+  error toast with ssh's own reason, worded to fit an 80-column screen. The status of the last remote command is
   not a failure.
 - **Read-only mode** refuses SSH, as it refuses pod shells.
 

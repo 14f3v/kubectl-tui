@@ -141,36 +141,104 @@ func TestNodeSSHDoesNotUseAnAliasForAnotherMachine(t *testing.T) {
 			t.Errorf("prompt %q / %q does not name %s", req.Title, req.Label, ip)
 		}
 	}
+	if !strings.Contains(req.Label, "user@worker-1") {
+		t.Errorf("label %q does not say how to use the entry after all", req.Label)
+	}
 	wantSSH(t, req.Action("ops"), "ops@10.0.0.5")
 }
 
 // A mistyped user must not be tried again until kubetui restarts.
-func TestNodeSSHForgetsAnAnswerThatFailed(t *testing.T) {
-	d := sshDeps(t, "", sshNode("a", internalIP("10.0.0.5")))
+func TestNodeSSHAsksAgainAfterAFailure(t *testing.T) {
+	d := sshDeps(t, "", sshNode("a", internalIP("10.0.0.5")), sshNode("b", internalIP("10.0.0.6")))
 	session := wantSSH(t, wantPrompt(t, nodeSSH(d, "a")()).Action("osp"), "osp@10.0.0.5")
-
 	if m := session.After(nil); m != nil {
 		t.Errorf("a session that ended well reported %#v", m)
 	}
-	wantSSH(t, nodeSSH(d, "a")(), "osp@10.0.0.5")
+	wantSSH(t, wantPrompt(t, nodeSSH(d, "b")()).Action("root"), "root@10.0.0.6")
 
-	got, ok := session.After(errors.New("Permission denied (publickey)")).(msg.Toast)
-	if !ok || got.Level != msg.LevelError || !strings.Contains(got.Text, "osp@10.0.0.5") || !strings.Contains(got.Text, "Permission denied") {
-		t.Errorf("failed session reported %#v, want an error naming the destination and the reason", got)
+	// The failure is that of a session opened with the remembered answer.
+	session = wantSSH(t, nodeSSH(d, "a")(), "osp@10.0.0.5")
+	got, ok := session.After(errors.New("Host key verification failed.")).(msg.Toast)
+	if !ok || got.Level != msg.LevelError {
+		t.Errorf("failed session reported %#v, want an error", got)
 	}
-	wantPrompt(t, nodeSSH(d, "a")())
+	req := wantPrompt(t, nodeSSH(d, "a")())
+	if req.Initial != "osp" {
+		t.Errorf("the prompt opens with %q, want this node's own answer to correct", req.Initial)
+	}
+	wantSSH(t, req.Action("ops"), "ops@10.0.0.5")
+	wantSSH(t, nodeSSH(d, "a")(), "ops@10.0.0.5")
+}
+
+// Adding an entry to the ssh config is how to make an answer permanent, or to
+// correct one, so it must not take a restart.
+func TestNodeSSHPrefersANewConfigEntryToAnAnswer(t *testing.T) {
+	d := sshDeps(t, "", sshNode("a", internalIP("10.0.0.5")))
+	wantSSH(t, wantPrompt(t, nodeSSH(d, "a")()).Action("root@wrong-box"), "root@wrong-box")
+	home, _ := os.UserHomeDir()
+	if err := os.WriteFile(filepath.Join(home, ".ssh", "config"), []byte("Host dc-1\n  HostName 10.0.0.5\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantSSH(t, nodeSSH(d, "a")(), "dc-1")
+}
+
+// An answer belongs to one node of one cluster, and follows it to a new address.
+func TestNodeSSHAnswersBelongToTheNode(t *testing.T) {
+	answers := NewSSHAnswers()
+	at := func(uid, ip string) Deps {
+		n := sshNode("worker-1", internalIP(ip))
+		n.UID = types.UID(uid)
+		d := sshDeps(t, "", n)
+		d.SSHAnswers = answers
+		return d
+	}
+	wantSSH(t, wantPrompt(t, nodeSSH(at("cluster-a", "10.0.0.5"), "worker-1")()).Action("ops"), "ops@10.0.0.5")
+	wantSSH(t, nodeSSH(at("cluster-a", "10.0.0.7"), "worker-1")(), "ops@10.0.0.7")
+
+	other := wantPrompt(t, nodeSSH(at("cluster-b", "10.0.0.9"), "worker-1")())
+	wantSSH(t, other.Action("root@box"), "root@box")
+	// A host is no suggestion for another node; the user typed before it still is.
+	if req := wantPrompt(t, nodeSSH(at("cluster-c", "10.0.0.11"), "worker-1")()); req.Initial != "ops" {
+		t.Errorf("the prompt for another node opens with %q, want ops", req.Initial)
+	}
 }
 
 func TestNodeSSHWithoutAUsableNode(t *testing.T) {
-	d := sshDeps(t, "", sshNode("no-ip", corev1.NodeAddress{Type: corev1.NodeHostName, Address: "no-ip"}))
+	d := sshDeps(t, "Host listed\n  HostName 10.0.0.5\n", sshNode("no-ip"), sshNode("listed"))
 	if got := runToast(nodeSSH(d, "gone")); !strings.Contains(got, "no longer") {
 		t.Errorf("a node that left the cache: %q", got)
 	}
-	if got := runToast(nodeSSH(d, "no-ip")); !strings.Contains(got, "no IP address") {
-		t.Errorf("a node without an address: %q", got)
-	}
 	if got := runToast(nodeSSH(Deps{Session: testSession(t)}, "a")); !strings.Contains(got, "no live data") {
 		t.Errorf("no nodes view: %q", got)
+	}
+
+	// Without an IP to go to, only a full user@host will do.
+	req := wantPrompt(t, nodeSSH(d, "no-ip")())
+	if !strings.Contains(req.Title, "no IP address") || req.Validate("ops") == nil {
+		t.Errorf("node without an address: title %q, a user alone gave %v", req.Title, req.Validate("ops"))
+	}
+	wantSSH(t, req.Action("ops@box"), "ops@box")
+	if req := wantPrompt(t, nodeSSH(d, "listed")()); !strings.Contains(req.Label, "10.0.0.5") {
+		t.Errorf("label %q hides the entry the config does have", req.Label)
+	}
+}
+
+// The toast is one line cut at the screen's edge, and ssh gives its reason last.
+func TestSSHFailureFitsAnOrdinaryScreen(t *testing.T) {
+	for _, c := range []struct{ dest, reason, want string }{
+		{"ops@10.20.101.40", "ssh: connect to host 10.20.101.40 port 22: Connection refused", "ssh: connect to host 10.20.101.40 port 22: Connection refused"},
+		{"ops@10.20.101.40", "ssh: connect to host 10.20.101.40 port 22: Operation timed out", "ssh: connect to host 10.20.101.40 port 22: Operation timed out"},
+		{"ops@10.20.101.40", "ops@10.20.101.40: Permission denied (publickey).", "ssh: ops@10.20.101.40: Permission denied (publickey)."},
+		{"dc-n01", "Connection to 172.18.0.5 closed by remote host.", "ssh dc-n01: Connection to 172.18.0.5 closed by remote host."},
+		{"ops@10.20.101.40", "cancelled", "ssh ops@10.20.101.40: cancelled"},
+	} {
+		got := sshFailure(c.dest, c.reason)
+		if got != c.want {
+			t.Errorf("sshFailure(%q, %q) = %q, want %q", c.dest, c.reason, got, c.want)
+		}
+		if len("• "+got) > 80 {
+			t.Errorf("%q does not fit 80 columns", got)
+		}
 	}
 }
 
@@ -190,6 +258,11 @@ func TestNodeMenuOffersSSHFirst(t *testing.T) {
 func TestShellKeyIsSSHOnNodes(t *testing.T) {
 	if got := advertised(actionPage(t, "nodes", false))["s"]; got != "ssh" {
 		t.Errorf("nodes advertise s as %q, want ssh", got)
+	}
+	// The page has no live nodes, which only the ssh action would mention.
+	_, cmd := actionPage(t, "nodes", false).Update(tea.KeyPressMsg{Code: 's', Text: "s"})
+	if got := runToast(cmd); !strings.Contains(got, "no live data for nodes") {
+		t.Errorf("s on a node: %q, want the ssh action", got)
 	}
 	if got := advertised(actionPage(t, "pods", false))["s"]; got != "shell" {
 		t.Errorf("pods advertise s as %q, want shell", got)
