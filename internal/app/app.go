@@ -143,6 +143,7 @@ type Model struct {
 	showHelp   bool
 	confirm    *confirmState
 	prompt     *promptState
+	wait       *waitState
 	paste      *pasteBox // the paste-a-kubeconfig box; nil when closed
 
 	panicInfo string
@@ -229,7 +230,7 @@ func (m *Model) onLaunchRows(l view.ClustersLoaded) (tea.Model, tea.Cmd) {
 	switch {
 	case len(l.Rows) > 0, warned, m.store == nil, m.picker() == nil:
 		return m, route
-	case m.paste != nil, m.prompt != nil, m.confirm != nil:
+	case m.paste != nil, m.prompt != nil, m.confirm != nil, m.wait != nil:
 		return m, route // the user is already doing something else
 	}
 	mdl, open := m.openPasteBox("")
@@ -403,6 +404,12 @@ func (m *Model) Update(message tea.Msg) (next tea.Model, cmd tea.Cmd) {
 	case view.PromptRequest:
 		m.prompt = &promptState{title: t.Title, label: t.Label, buf: t.Initial, prefilled: t.Initial != "", oneLine: t.OneLine, validate: t.Validate, action: t.Action}
 		return m, nil
+
+	case view.WaitRequest:
+		return m.startWait(t)
+
+	case waitDone:
+		return m.onWaitDone(t)
 
 	case view.SwitchContextRequest:
 		return m.switchContext(t.Ref)
@@ -816,6 +823,7 @@ func (m *Model) onSessionReady(t msg.SessionReady) (tea.Model, tea.Cmd) {
 	}
 	m.pages = nil
 	m.confirm, m.prompt = nil, nil // they would act on the disposed Session
+	m.cancelWait()
 	if m.sess != nil {
 		m.sess.Dispose()
 	}
@@ -1200,6 +1208,11 @@ func (m *Model) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	// The dialog over a slow action takes every key, and only cancelling does anything.
+	if m.wait != nil {
+		return m.handleWaitKey(k)
+	}
+
 	// A modal text-input prompt captures all input until resolved.
 	if m.prompt != nil {
 		return m.handlePromptKey(k)
@@ -1372,7 +1385,7 @@ func (m *Model) promptPaste(s string) {
 // a prompt that asked for one line (a path).
 func (m *Model) handlePaste(p tea.PasteMsg) (tea.Model, tea.Cmd) {
 	switch {
-	case m.panicInfo != "" || m.fatal != nil:
+	case m.panicInfo != "" || m.fatal != nil || m.wait != nil:
 		return m, nil
 	case m.prompt != nil && m.paste != nil && (hasLineBreak(p.Content) || len(trimBreaks(p.Content)) > maxNamePaste):
 		return m.showToast(msg.Toast{Text: "the box already holds the kubeconfig; type a name", Level: msg.LevelWarn})
