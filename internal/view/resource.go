@@ -161,8 +161,12 @@ func (p *resourcePage) Summary() Summary {
 }
 
 func (p *resourcePage) Keys() []key.Binding {
+	shell := keyShell
+	if p.kind == "nodes" {
+		shell = keySSH
+	}
 	keys := []key.Binding{
-		keyEnter, keyDescribe, keyLogs, keyShell, keyYAML,
+		keyEnter, keyDescribe, keyLogs, shell, keyYAML,
 	}
 	// The generic edit entries stay off kinds the registry marks read-only
 	// (#46: APIService is curated by kube-aggregator, not us).
@@ -182,6 +186,9 @@ func (p *resourcePage) Keys() []key.Binding {
 	}
 	if p.kind == "pods" {
 		keys = append(keys, keyDebug, keyCopy)
+	}
+	if p.kind == "nodes" {
+		keys = append(keys, keyDebug)
 	}
 	if p.kind == "certificatesigningrequests" {
 		keys = append(keys, keyApprove, keyDeny)
@@ -337,9 +344,17 @@ func (p *resourcePage) csrDecision(approve bool) tea.Cmd {
 // debugAction adds an ephemeral debug container to the selected pod and execs a
 // shell into it — how you get a shell on a distroless pod. The add + wait run off
 // the UI thread inside the prompt action, then the exec hands over the terminal.
+//
+// On a node it opens a shell in a privileged pod there instead.
 func (p *resourcePage) debugAction() tea.Cmd {
+	if p.kind == "nodes" {
+		if row, ok := p.table.Selected(); ok {
+			return nodeDebug(p.sess, row.Name)
+		}
+		return nil
+	}
 	if p.kind != "pods" {
-		return toast("debug: select a pod", msg.LevelInfo)
+		return toast("debug: select a pod or node", msg.LevelInfo)
 	}
 	if p.sess.ReadOnly {
 		return toast("read-only mode: mutations are disabled", msg.LevelWarn)
@@ -477,13 +492,13 @@ func (p *resourcePage) enterNamespace() tea.Cmd {
 	return func() tea.Msg { return msg.Navigate{Kind: "pods", Namespace: ns} }
 }
 
-// enterNode opens the node operations menu (cordon/uncordon/drain).
+// enterNode opens the node operations menu (ssh/cordon/uncordon/drain).
 func (p *resourcePage) enterNode() tea.Cmd {
 	row, ok := p.table.Selected()
 	if !ok {
 		return nil
 	}
-	page := newNodeOpsPage(p.sess.Session, p.theme, row.Name, p.sess.ReadOnly)
+	page := newNodeOpsPage(p.sess, row.Name)
 	return func() tea.Msg { return PushMsg{Page: page} }
 }
 
@@ -701,9 +716,16 @@ func itoa32(n int32) string {
 	return string(b[i:])
 }
 
-// shellAction hands the terminal to an interactive shell in the selected pod
-// (pods only).
+// shellAction hands the terminal to an interactive shell in the selected pod, or
+// to an SSH session on the selected node.
 func (p *resourcePage) shellAction() tea.Cmd {
+	if p.kind == "nodes" {
+		row, ok := p.table.Selected()
+		if !ok {
+			return nil
+		}
+		return nodeSSH(p.sess, row.Name)
+	}
 	// A shell can change anything inside the container, and RBAC treats it as
 	// create on pods/exec — so read-only refuses it, same as a read-only account
 	// would. The transport enforces this too; the check here is for the toast.

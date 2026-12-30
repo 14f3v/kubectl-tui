@@ -83,8 +83,9 @@ type Model struct {
 	cfg   Config
 	theme style.Theme
 
-	sink engine.Sink
-	gate *action.TerminalGate
+	sink       engine.Sink
+	gate       *action.TerminalGate
+	sshAnswers *view.SSHAnswers // how to reach nodes the ssh config does not know
 
 	poller     *metrics.Poller
 	metricsOK  bool
@@ -142,6 +143,7 @@ type Model struct {
 	showHelp   bool
 	confirm    *confirmState
 	prompt     *promptState
+	wait       *waitState
 	paste      *pasteBox // the paste-a-kubeconfig box; nil when closed
 
 	panicInfo string
@@ -176,12 +178,13 @@ func New(cfg Config) *Model {
 		cfg.StartKind = "pods"
 	}
 	return &Model{
-		cfg:   cfg,
-		theme: theme,
-		sink:  cfg.Sink,
-		store: cfg.Store,
-		ref:   cfg.Start,
-		gate:  action.NewTerminalGate(),
+		cfg:        cfg,
+		theme:      theme,
+		sink:       cfg.Sink,
+		store:      cfg.Store,
+		ref:        cfg.Start,
+		gate:       action.NewTerminalGate(),
+		sshAnswers: view.NewSSHAnswers(),
 	}
 }
 
@@ -227,7 +230,7 @@ func (m *Model) onLaunchRows(l view.ClustersLoaded) (tea.Model, tea.Cmd) {
 	switch {
 	case len(l.Rows) > 0, warned, m.store == nil, m.picker() == nil:
 		return m, route
-	case m.paste != nil, m.prompt != nil, m.confirm != nil:
+	case m.paste != nil, m.prompt != nil, m.confirm != nil, m.wait != nil:
 		return m, route // the user is already doing something else
 	}
 	mdl, open := m.openPasteBox("")
@@ -401,6 +404,12 @@ func (m *Model) Update(message tea.Msg) (next tea.Model, cmd tea.Cmd) {
 	case view.PromptRequest:
 		m.prompt = &promptState{title: t.Title, label: t.Label, buf: t.Initial, prefilled: t.Initial != "", oneLine: t.OneLine, validate: t.Validate, action: t.Action}
 		return m, nil
+
+	case view.WaitRequest:
+		return m.startWait(t)
+
+	case waitDone:
+		return m.onWaitDone(t)
 
 	case view.SwitchContextRequest:
 		return m.switchContext(t.Ref)
@@ -814,6 +823,7 @@ func (m *Model) onSessionReady(t msg.SessionReady) (tea.Model, tea.Cmd) {
 	}
 	m.pages = nil
 	m.confirm, m.prompt = nil, nil // they would act on the disposed Session
+	m.cancelWait()
 	if m.sess != nil {
 		m.sess.Dispose()
 	}
@@ -1025,11 +1035,12 @@ func (m *Model) navigate(kind, namespace string) (tea.Model, tea.Cmd) {
 		kind = k
 	}
 	page, ok := view.NewPage(kind, view.Deps{
-		Session:   m.sess,
-		Theme:     m.theme,
-		Namespace: namespace,
-		ReadOnly:  m.cfg.Config.ReadOnly,
-		TierLabel: m.cfg.Config.TierLabel,
+		Session:    m.sess,
+		Theme:      m.theme,
+		Namespace:  namespace,
+		ReadOnly:   m.cfg.Config.ReadOnly,
+		TierLabel:  m.cfg.Config.TierLabel,
+		SSHAnswers: m.sshAnswers,
 	})
 	if !ok {
 		return m, func() tea.Msg {
@@ -1195,6 +1206,11 @@ func (m *Model) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.panicInfo = ""
 		}
 		return m, nil
+	}
+
+	// The dialog over a slow action takes every key, and only cancelling does anything.
+	if m.wait != nil {
+		return m.handleWaitKey(k)
 	}
 
 	// A modal text-input prompt captures all input until resolved.
@@ -1369,7 +1385,7 @@ func (m *Model) promptPaste(s string) {
 // a prompt that asked for one line (a path).
 func (m *Model) handlePaste(p tea.PasteMsg) (tea.Model, tea.Cmd) {
 	switch {
-	case m.panicInfo != "" || m.fatal != nil:
+	case m.panicInfo != "" || m.fatal != nil || m.wait != nil:
 		return m, nil
 	case m.prompt != nil && m.paste != nil && (hasLineBreak(p.Content) || len(trimBreaks(p.Content)) > maxNamePaste):
 		return m.showToast(msg.Toast{Text: "the box already holds the kubeconfig; type a name", Level: msg.LevelWarn})

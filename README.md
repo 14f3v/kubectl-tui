@@ -19,7 +19,7 @@ A full-screen **terminal UI for managing and monitoring Kubernetes clusters** �
 - **File copy** — `C` copies files to/from a pod (`kubectl cp` parity, tar over exec).
 - **Workload actions** — scale, rolling restart, rollout status, **rollout history + undo**, **pause/resume**, and **`kubectl set`** (image / env / resources / service-account) + raw patch (`=`).
 - **CronJobs** — trigger a run now (`kubectl create job --from` parity) and suspend/resume (`enter`).
-- **Node operations** — cordon, uncordon, drain (skips DaemonSet/mirror pods), **taint** add/remove, and **`:nodetop`** CPU/MEM usage.
+- **Node operations** — **SSH into a node** (`s`) with your own `ssh` config and keys, cordon, uncordon, drain (skips DaemonSet/mirror pods), **taint** add/remove, and **`:nodetop`** CPU/MEM usage.
 - **Port-forward** — `p` on a pod, **service, or workload** (resolves a ready backing pod).
 - **Inspect & mutate** — YAML view, kubectl-style describe, `$EDITOR` edit (server-side apply), **label/annotate** (`L`), delete / force-kill, and **bulk multi-select** (`space`) for batch delete.
 - **Apply from YAML** — `:apply` opens `$EDITOR` and **previews a server-side dry-run diff** before applying (multi-doc, any kind including CRDs).
@@ -234,7 +234,7 @@ Available on resource tables (gated by kind, and disabled in read-only mode):
 | `d` | describe (kubectl-style) | most kinds |
 | `y` | YAML view (`/` to search) | all |
 | `l` | logs | pods · workloads (merged multi-pod) |
-| `s` | shell (exec) | pods |
+| `s` | shell (exec) · SSH session | pods · nodes |
 | `D` | debug — ephemeral container / node debug pod | pods · nodes |
 | `C` | copy files to/from (`kubectl cp`) | pods |
 | `e` | edit in `$EDITOR` (server-side apply) | all |
@@ -267,8 +267,23 @@ Open with `l`. On a **workload**, logs from all matching pods are merged with co
 
 `enter` on a node opens a menu:
 
+- **SSH** (also `s` on the node) — open an SSH session on the node, and come back to kubetui when you leave it. See below.
 - **Cordon** / **Uncordon** — mark (un)schedulable.
 - **Drain** — cordon, then evict pods (DaemonSet-owned and mirror pods are skipped). Confirm-gated.
+- **Taint** — add or remove a taint.
+- **Debug** (also `D` on the node) — a shell in a privileged pod on the node, for a node you have no SSH access to. The host's files are at `/host`; `chroot /host` gives you the node's own tools. It asks which image to start from and suggests one with a shell that the node already holds, so it also works where nodes cannot reach a public registry. `esc` cancels while the pod starts. The pod is removed when you leave the shell, when you cancel, and when it cannot start; one still pulling after 2 minutes is left, and named.
+
+#### SSH
+
+kubetui runs your own `ssh`, so your keys, agent, jump hosts, host-key checks and password prompts work as they do in your terminal. It never creates, copies or stores keys or passwords, and never writes to `~/.ssh`.
+
+It connects straight away when your `~/.ssh/config` knows the node: by a `Host` entry with the node's name, by one with its IP, or by one whose `HostName` is its IP (so an entry you gave another name still works). After those it tries wildcard patterns such as `Host 10.0.*`; a bare `Host *` does not count.
+
+Otherwise it asks for the user and connects to the node's IP. Answer `user@host` to go somewhere else, or leave it empty to let `ssh` pick the user. The answer is used until you quit kubetui; after a connection that failed, kubetui asks again with it filled in. Add an entry to `~/.ssh/config` to make it permanent. The same prompt appears when an entry has the node's name but an IP the node does not list, as happens when node names repeat between clusters. That entry is not used unless you answer `user@<entry>`, and the prompt says so.
+
+kubetui first checks that the machine answers, or the first jump host on the way to it. `esc` cancels that, and it gives up after 10 seconds, or after the `ConnectTimeout` in your ssh config. Then `ssh` gets the terminal, and Ctrl+C cancels until you are logged in. An entry with a `ProxyCommand` goes straight to `ssh`.
+
+If `ssh` cannot connect, kubetui shows its reason.
 
 ### Rollout history & undo
 
@@ -390,6 +405,8 @@ check a flag.
 Practically, that means these are also disabled, because Kubernetes treats them
 as `create` on a pod subresource: **`s` exec/shell**, **`C` file copy** (a shell
 or an upload can change a container from the inside), and **`p` port-forward**.
+**SSH to a node** is disabled too. It makes no API request, so this one is a
+check in kubetui rather than in the transport.
 
 `:whoami` and its `can-i` grid keep working: `SelfSubjectReview` and
 `SelfSubjectAccessReview` are POSTs by API shape but only ever read.
@@ -418,6 +435,7 @@ kubetui is a native Windows console app for **Windows 10 1809+ and Windows Serve
 - **Saved kubeconfigs.** The `clusters/` and `state.yaml` files live in the same folder as the config file, `%XDG_CONFIG_HOME%\kubetui\` if that variable is set, otherwise `%USERPROFILE%\.config\kubetui\`. Windows has no `0700`/`0600`: the files rely on the folder's inherited ACL, which under `%USERPROFILE%` is limited to you, SYSTEM and Administrators. If `XDG_CONFIG_HOME` points outside your profile (say a shared drive), check who can read that folder, since kubetui does not change its ACL.
 - **Editor.** `e` and `:apply` open `KUBE_EDITOR`, else `EDITOR`, else Notepad. kubetui waits for the editor to exit, so a GUI editor needs its wait flag: `$env:EDITOR = 'code --wait'`. Quote a program path that has spaces: `$env:EDITOR = '"C:\Program Files\Notepad++\notepad++.exe" -multiInst'`.
 - **Paths in prompts.** The file-copy (`C`) and log-save prompts accept a quoted path, as Explorer's **Copy as path** produces. The log-save prompt suggests `%TEMP%\<pod>.log`.
+- **SSH.** `s` on a node runs the `ssh` on your `PATH`; Windows 10 1809+ has it as the optional feature *OpenSSH Client*. The config it reads is `%USERPROFILE%\.ssh\config`.
 - **Pod shells.** Arrow keys, Home/End, Delete, F-keys and colours work in `s` shells and debug sessions, and Ctrl+Z goes to the pod. Ctrl+Break ends the shell, not kubetui.
 - **Downloaded file names.** A pod file whose name Windows can't hold (`:`, `<>"|?*`, a trailing dot or space, a device name such as `con` or `nul`) is saved under a cleaned-up name, and the toast says how many were renamed. Names that differ only in case land on the same file, and the toast warns when that happens.
 - **Unsigned binary.** Release binaries aren't code-signed. If SmartScreen stops `kubetui.exe` ("Windows protected your PC"), choose **More info → Run anyway**, or clear the download mark before extracting with `Unblock-File .\kubetui_<version>_windows_amd64.zip`.
@@ -441,7 +459,7 @@ internal/app/           root Bubble Tea model: chrome, command line, keymap, rou
 internal/view/          pages (one per kind + drill-ins, pickers, menus)
 internal/engine/        watch/informer engine + coalescing; columns/ = per-kind projectors
 internal/component/     the table component (widths, sort, render)
-internal/action/        cluster actions: logstream, execshell, editor, write, scale,
+internal/action/        cluster actions: logstream, execshell, nodessh, editor, write, scale,
                         rollout, nodeops, apply (+dry-run diff), inspect, portfwd/portforward,
                         cp, debug, setspec, metaedit, cronjob, csr, dynbrowse (CRD/Table),
                         explain, apidisco

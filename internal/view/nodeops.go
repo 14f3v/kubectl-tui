@@ -7,8 +7,6 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/14f3v/kubectl-tui/internal/action/debug"
-	"github.com/14f3v/kubectl-tui/internal/action/execshell"
 	"github.com/14f3v/kubectl-tui/internal/action/nodeops"
 	"github.com/14f3v/kubectl-tui/internal/k8s"
 	"github.com/14f3v/kubectl-tui/internal/msg"
@@ -17,9 +15,11 @@ import (
 
 type nodeOpsItem struct{ label, desc string }
 
-// nodeOpsPage is the menu pushed by pressing enter on a node: cordon, uncordon,
-// or drain. Drain is confirm-gated (it evicts pods).
+// nodeOpsPage is the menu pushed by pressing enter on a node: ssh, cordon,
+// uncordon, drain, taint or debug. Drain is confirm-gated (it evicts pods). SSH
+// comes first so that enter twice opens a session rather than changing the node.
 type nodeOpsPage struct {
+	deps     Deps
 	sess     *k8s.Session
 	theme    style.Theme
 	node     string
@@ -28,10 +28,11 @@ type nodeOpsPage struct {
 	cursor   int
 }
 
-func newNodeOpsPage(sess *k8s.Session, theme style.Theme, node string, readOnly bool) *nodeOpsPage {
+func newNodeOpsPage(d Deps, node string) *nodeOpsPage {
 	return &nodeOpsPage{
-		sess: sess, theme: theme, node: node, readOnly: readOnly,
+		deps: d, sess: d.Session, theme: d.Theme, node: node, readOnly: d.ReadOnly,
 		items: []nodeOpsItem{
+			{"SSH", "open a session with your own ssh config and keys"},
 			{"Cordon", "mark unschedulable (no new pods land here)"},
 			{"Uncordon", "mark schedulable again"},
 			{"Drain", "cordon, then evict pods (skips DaemonSet & mirror pods)"},
@@ -75,6 +76,8 @@ func (p *nodeOpsPage) Update(m tea.Msg) (Page, tea.Cmd) {
 		}
 	case "enter", "space":
 		switch p.items[p.cursor].label {
+		case "SSH":
+			return p, nodeSSH(p.deps, p.node)
 		case "Cordon":
 			return p, p.cordon(true)
 		case "Uncordon":
@@ -84,7 +87,7 @@ func (p *nodeOpsPage) Update(m tea.Msg) (Page, tea.Cmd) {
 		case "Taint":
 			return p, p.taint()
 		case "Debug":
-			return p, p.debug()
+			return p, nodeDebug(p.deps, p.node)
 		}
 	}
 	return p, nil
@@ -119,52 +122,6 @@ func (p *nodeOpsPage) taint() tea.Cmd {
 				}
 				return msg.Toast{Text: node + " " + verb, Level: msg.LevelSuccess}
 			},
-		}
-	}
-}
-
-// debug launches a privileged host-namespace pod on the node and execs into it —
-// a node shell without SSH. Confirm-gated (it creates a privileged pod).
-func (p *nodeOpsPage) debug() tea.Cmd {
-	if p.readOnly {
-		return toast("read-only mode: mutations are disabled", msg.LevelWarn)
-	}
-	sess, node := p.sess, p.node
-	act := func() tea.Msg {
-		ns, pod, err := debug.CreateNodeDebug(sess.Context(), sess.CS, node, "busybox")
-		if err != nil {
-			// A terminal failure is already cleaned up by CreateNodeDebug; a timeout
-			// deliberately leaves the pod alive because it may still be pulling. Name
-			// it either way so the operator is never left guessing what is on the node.
-			text := "node debug: " + err.Error()
-			if pod != "" {
-				text += " (pod " + ns + "/" + pod + ")"
-			}
-			return msg.Toast{Text: text, Level: msg.LevelError}
-		}
-		return ExecRequest{
-			Label:   "node-debug",
-			Command: execshell.New(sess.RestCfg, sess.CS, ns, pod, "debugger", nil),
-			// The pod is privileged and holds the host root, so it must not outlive
-			// the shell. After runs once the terminal is restored, on both the clean
-			// and the failed exit.
-			After: func(execErr error) tea.Msg {
-				if derr := debug.DeletePod(sess.Context(), sess.CS, ns, pod); derr != nil {
-					return msg.Toast{Text: "node debug: " + derr.Error(), Level: msg.LevelError}
-				}
-				if execErr != nil {
-					return msg.Toast{Text: "node debug: " + execErr.Error(), Level: msg.LevelWarn}
-				}
-				return msg.Toast{Text: "removed debug pod " + ns + "/" + pod, Level: msg.LevelSuccess}
-			},
-		}
-	}
-	return func() tea.Msg {
-		return ConfirmRequest{
-			Title:  "Node debug " + node,
-			Prompt: "Launch a privileged debug pod on " + node + "? (host root is at /host)",
-			Danger: true,
-			Action: act,
 		}
 	}
 }

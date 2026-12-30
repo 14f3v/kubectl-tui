@@ -1,6 +1,7 @@
 package view
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"regexp"
@@ -49,6 +50,19 @@ type PromptRequest struct {
 	OneLine  bool
 	Validate func(string) error
 	Action   func(string) tea.Msg
+}
+
+// WaitRequest asks the root model to run something slow behind a modal dialog that
+// says what is going on. What Run returns is then handled as if it had been sent on its
+// own, an ExecRequest or another dialog included.
+//
+// esc closes the dialog and cancels Run's context. Run then has to undo what it did and
+// return soon. After a cancel only a toast from it is shown; an ExecRequest that was
+// already on its way is not started, and its After is called with an error instead.
+type WaitRequest struct {
+	Title string
+	Text  string
+	Run   func(ctx context.Context) tea.Msg
 }
 
 // SwitchContextRequest asks the root model to switch to the cluster Ref names

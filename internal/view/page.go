@@ -35,6 +35,9 @@ type Deps struct {
 	Namespace string
 	ReadOnly  bool
 	TierLabel string // tenant label key for the TIER column
+	// SSHAnswers is what the user said when asked how to reach a node. It outlives
+	// the pages, which are rebuilt on every navigation.
+	SSHAnswers *SSHAnswers
 }
 
 // Page is a routed sub-model. The root calls OnEnter when it becomes active and
