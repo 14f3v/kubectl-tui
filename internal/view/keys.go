@@ -20,6 +20,7 @@ var (
 	keyDescribe = key.NewBinding(key.WithKeys("d"), key.WithHelp("d", "describe"))
 	keyLogs     = key.NewBinding(key.WithKeys("l"), key.WithHelp("l", "logs"))
 	keyShell    = key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "shell"))
+	keySSH      = key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "ssh")) // keyShell, as nodes show it
 	keyYAML     = key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "yaml"))
 	keyEdit     = key.NewBinding(key.WithKeys("e"), key.WithHelp("e", "edit"))
 	keyDelete   = key.NewBinding(key.WithKeys("ctrl+d"), key.WithHelp("ctrl-d", "delete"))

@@ -113,7 +113,7 @@ func (m *Model) renderNoSession() string {
 	t := m.theme
 	// Help shows over the connect too: drawn behind it, ? would turn help on
 	// unseen, and the next q would only close it.
-	if m.active() == nil && m.paste == nil && m.prompt == nil && m.confirm == nil && !m.showHelp {
+	if m.active() == nil && m.paste == nil && m.prompt == nil && m.confirm == nil && m.wait == nil && !m.showHelp {
 		body := t.Base.Render("connecting to cluster…") + "\n\n" + t.Faint.Render("press q to cancel")
 		return m.renderCentered(body, t.Dim)
 	}
@@ -613,6 +613,9 @@ func (m *Model) renderToast() string {
 // ---- content ----
 
 func (m *Model) renderContent(h int) string {
+	if m.wait != nil {
+		return m.renderWait(h)
+	}
 	if m.prompt != nil {
 		return m.renderPrompt(h)
 	}
