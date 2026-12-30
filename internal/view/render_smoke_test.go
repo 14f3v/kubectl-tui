@@ -27,7 +27,7 @@ func allPages(th style.Theme) map[string]Page {
 		"setmenu":       newSetMenuPage(nil, th, "deployments", "demo", "web"),
 		"cpmenu":        newCpMenuPage(nil, th, "demo", "web", "app"),
 		"cronjobmenu":   newCronJobMenuPage(nil, th, "demo", "nightly", false),
-		"nodeops":       newNodeOpsPage(nil, th, "node-1", false),
+		"nodeops":       newNodeOpsPage(Deps{Theme: th}, "node-1"),
 		"rollout":       newRolloutPage(nil, th, "deployments", "demo", "web", false),
 		"clusterpicker": NewClusterPicker(th, nil, true),
 		"portforwards":  &pfPage{theme: th},

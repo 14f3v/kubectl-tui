@@ -17,9 +17,11 @@ import (
 
 type nodeOpsItem struct{ label, desc string }
 
-// nodeOpsPage is the menu pushed by pressing enter on a node: cordon, uncordon,
-// or drain. Drain is confirm-gated (it evicts pods).
+// nodeOpsPage is the menu pushed by pressing enter on a node: ssh, cordon,
+// uncordon, drain, taint or debug. Drain is confirm-gated (it evicts pods). SSH
+// comes first so that enter twice opens a session rather than changing the node.
 type nodeOpsPage struct {
+	deps     Deps
 	sess     *k8s.Session
 	theme    style.Theme
 	node     string
@@ -28,10 +30,11 @@ type nodeOpsPage struct {
 	cursor   int
 }
 
-func newNodeOpsPage(sess *k8s.Session, theme style.Theme, node string, readOnly bool) *nodeOpsPage {
+func newNodeOpsPage(d Deps, node string) *nodeOpsPage {
 	return &nodeOpsPage{
-		sess: sess, theme: theme, node: node, readOnly: readOnly,
+		deps: d, sess: d.Session, theme: d.Theme, node: node, readOnly: d.ReadOnly,
 		items: []nodeOpsItem{
+			{"SSH", "open a session with your own ssh config and keys"},
 			{"Cordon", "mark unschedulable (no new pods land here)"},
 			{"Uncordon", "mark schedulable again"},
 			{"Drain", "cordon, then evict pods (skips DaemonSet & mirror pods)"},
@@ -75,6 +78,8 @@ func (p *nodeOpsPage) Update(m tea.Msg) (Page, tea.Cmd) {
 		}
 	case "enter", "space":
 		switch p.items[p.cursor].label {
+		case "SSH":
+			return p, nodeSSH(p.deps, p.node)
 		case "Cordon":
 			return p, p.cordon(true)
 		case "Uncordon":

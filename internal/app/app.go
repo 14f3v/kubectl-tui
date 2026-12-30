@@ -83,8 +83,9 @@ type Model struct {
 	cfg   Config
 	theme style.Theme
 
-	sink engine.Sink
-	gate *action.TerminalGate
+	sink       engine.Sink
+	gate       *action.TerminalGate
+	sshAnswers *view.SSHAnswers // how to reach nodes the ssh config does not know
 
 	poller     *metrics.Poller
 	metricsOK  bool
@@ -176,12 +177,13 @@ func New(cfg Config) *Model {
 		cfg.StartKind = "pods"
 	}
 	return &Model{
-		cfg:   cfg,
-		theme: theme,
-		sink:  cfg.Sink,
-		store: cfg.Store,
-		ref:   cfg.Start,
-		gate:  action.NewTerminalGate(),
+		cfg:        cfg,
+		theme:      theme,
+		sink:       cfg.Sink,
+		store:      cfg.Store,
+		ref:        cfg.Start,
+		gate:       action.NewTerminalGate(),
+		sshAnswers: view.NewSSHAnswers(),
 	}
 }
 
@@ -1025,11 +1027,12 @@ func (m *Model) navigate(kind, namespace string) (tea.Model, tea.Cmd) {
 		kind = k
 	}
 	page, ok := view.NewPage(kind, view.Deps{
-		Session:   m.sess,
-		Theme:     m.theme,
-		Namespace: namespace,
-		ReadOnly:  m.cfg.Config.ReadOnly,
-		TierLabel: m.cfg.Config.TierLabel,
+		Session:    m.sess,
+		Theme:      m.theme,
+		Namespace:  namespace,
+		ReadOnly:   m.cfg.Config.ReadOnly,
+		TierLabel:  m.cfg.Config.TierLabel,
+		SSHAnswers: m.sshAnswers,
 	})
 	if !ok {
 		return m, func() tea.Msg {
