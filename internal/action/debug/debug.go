@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -119,6 +120,10 @@ const nodeDebugDeadlineSeconds int64 = 7200
 // licence to delete the pod they just created.
 var ErrWaitTimeout = errors.New("timed out waiting for debug container to start")
 
+// ErrNotRemoved reports that a debug pod that failed could not be deleted either, so it
+// is still in the cluster.
+var ErrNotRemoved = errors.New("cleanup also failed")
+
 // containerStater picks the state of the container we are waiting on out of a
 // pod's status. Ephemeral and regular containers report into different status
 // lists, and picking the wrong one means the wait can never succeed.
@@ -142,7 +147,29 @@ func regularState(p *corev1.Pod, container string) *corev1.ContainerState {
 	return nil
 }
 
-// waitContainer polls a pod until the selected container is Running, it
+// cannotStart returns why a container will not start however long one waits, or nil if
+// it still may. The kubelet goes on trying to pull an image it could not get, so
+// without this a node that cannot reach the registry looks like a slow one.
+func cannotStart(st *corev1.ContainerState) error {
+	if t := st.Terminated; t != nil && strings.Contains(t.Message, "executable file not found") {
+		return errors.New("the image has no shell")
+	}
+	if st.Waiting == nil {
+		return nil
+	}
+	switch reason := st.Waiting.Reason; reason {
+	case "ImagePullBackOff", "ErrImageNeverPull", "InvalidImageName":
+		return fmt.Errorf("the node cannot pull the image (%s)", reason)
+	case "CreateContainerConfigError", "CreateContainerError", "RunContainerError":
+		if strings.Contains(st.Waiting.Message, "executable file not found") {
+			return errors.New("the image has no shell")
+		}
+		return fmt.Errorf("%s: %s", reason, st.Waiting.Message)
+	}
+	return nil
+}
+
+// waitContainer polls a pod until the selected container is Running, it cannot start or
 // terminates, or the deadline passes. A timeout is reported as ErrWaitTimeout so
 // the caller can tell "not yet" from "never".
 func waitContainer(ctx context.Context, cs kubernetes.Interface, namespace, pod, container string, timeout time.Duration, state containerStater) error {
@@ -155,6 +182,9 @@ func waitContainer(ctx context.Context, cs kubernetes.Interface, namespace, pod,
 		if st := state(p, container); st != nil {
 			if st.Running != nil {
 				return nil
+			}
+			if err := cannotStart(st); err != nil {
+				return err
 			}
 			if t := st.Terminated; t != nil {
 				reason := t.Reason
@@ -235,8 +265,13 @@ func NodeDebugPod(node, image string) *corev1.Pod {
 				Stdin:   true,
 				TTY:     true,
 				Command: keepAliveCommand,
+				// The default for an image without a tag is to ask the registry even when
+				// the node holds the image, which fails on a node that cannot reach it.
+				ImagePullPolicy: corev1.PullIfNotPresent,
 				SecurityContext: &corev1.SecurityContext{
 					Privileged: &privileged,
+					// Any image with a shell will do, and some run as another user.
+					RunAsUser: new(int64),
 				},
 				VolumeMounts: []corev1.VolumeMount{{
 					Name:      "host",
@@ -268,13 +303,17 @@ func CreateNodeDebug(ctx context.Context, cs kubernetes.Interface, node, image s
 // two minutes.
 //
 // The cleanup rule is the subtle part. On a TERMINAL failure (the container
-// died, or the caller's context was cancelled) the pod is useless and we delete
+// cannot start or died, or the caller's context was cancelled) the pod is useless and we delete
 // it. On a plain timeout we deliberately leave it: a slow image pull still
 // resolves, and the operator can attach to it once it does — deleting there
 // would turn "slow" into "destroyed". Either way the real namespace and name are
 // returned so the caller retains a handle on what was created.
 func createNodeDebug(ctx context.Context, cs kubernetes.Interface, node, image string, timeout time.Duration) (namespace, pod string, err error) {
-	created, cerr := cs.CoreV1().Pods("default").Create(ctx, NodeDebugPod(node, image), metav1.CreateOptions{})
+	// Not cancelled along with ctx: the API server could have created the pod by then,
+	// and without its name there is no deleting it.
+	cctx, cancel := detachCtx(ctx)
+	defer cancel()
+	created, cerr := cs.CoreV1().Pods("default").Create(cctx, NodeDebugPod(node, image), metav1.CreateOptions{})
 	if cerr != nil {
 		return "", "", fmt.Errorf("create node debug pod for %q: %w", node, cerr)
 	}
@@ -286,7 +325,7 @@ func createNodeDebug(ctx context.Context, cs kubernetes.Interface, node, image s
 	}
 	if !errors.Is(werr, ErrWaitTimeout) {
 		if derr := DeletePod(ctx, cs, ns, name); derr != nil {
-			return ns, name, fmt.Errorf("%w (cleanup also failed: %v)", werr, derr)
+			return ns, name, fmt.Errorf("%w (%w: %v)", werr, ErrNotRemoved, derr)
 		}
 	}
 	return ns, name, werr
@@ -306,7 +345,7 @@ func DeletePod(ctx context.Context, cs kubernetes.Interface, namespace, pod stri
 }
 
 // detachCtx returns a context that survives its parent's cancellation but is
-// still bounded, so cleanup cannot hang forever.
+// still bounded, so that what uses it cannot hang forever.
 func detachCtx(parent context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(parent), deleteTimeout)
 }

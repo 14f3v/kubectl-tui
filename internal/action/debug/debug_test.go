@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -81,8 +82,14 @@ func TestNodeDebugPod(t *testing.T) {
 		t.Fatalf("Containers = %d, want 1", len(p.Spec.Containers))
 	}
 	c := p.Spec.Containers[0]
+	if c.ImagePullPolicy != corev1.PullIfNotPresent {
+		t.Errorf("ImagePullPolicy = %q: an untagged image the node holds would still be pulled", c.ImagePullPolicy)
+	}
 	if c.SecurityContext == nil || c.SecurityContext.Privileged == nil || !*c.SecurityContext.Privileged {
-		t.Errorf("container SecurityContext.Privileged = %v, want true", c.SecurityContext)
+		t.Fatalf("container SecurityContext.Privileged = %v, want true", c.SecurityContext)
+	}
+	if u := c.SecurityContext.RunAsUser; u == nil || *u != 0 {
+		t.Errorf("RunAsUser = %v, want root whatever user the image has", u)
 	}
 	var mounted bool
 	for _, m := range c.VolumeMounts {
@@ -272,6 +279,68 @@ func TestCreateNodeDebugKeepsPodOnTimeout(t *testing.T) {
 	got, gerr := cs.CoreV1().Pods(ns).Get(context.Background(), pod, metav1.GetOptions{})
 	if gerr != nil || got == nil {
 		t.Fatalf("pod was deleted on a plain timeout (get: %v); a slow pull must survive", gerr)
+	}
+}
+
+// A node that cannot reach the registry never gets the image, but the kubelet goes on
+// trying, so only the reason tells it from a slow pull.
+func TestWaitPodContainerRunningKnowsWhatWillNeverStart(t *testing.T) {
+	waiting := func(reason, message string) corev1.ContainerState {
+		return corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason, Message: message}}
+	}
+	for _, tc := range []struct {
+		state corev1.ContainerState
+		want  string // "" when it may still start
+	}{
+		{waiting("ContainerCreating", ""), ""},
+		{waiting("ErrImagePull", "dial tcp: i/o timeout"), ""}, // the first try; a second may do
+		{waiting("ImagePullBackOff", "Back-off pulling image"), "cannot pull the image (ImagePullBackOff)"},
+		{waiting("InvalidImageName", ""), "cannot pull the image (InvalidImageName)"},
+		{waiting("CreateContainerError", "no space left"), "CreateContainerError: no space left"},
+		{corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+			Reason: "StartError", Message: `exec: "sh": executable file not found in $PATH`}}, "no shell"},
+	} {
+		cs := fake.NewClientset(podWithContainerState("default", "p", "debugger", tc.state))
+		err := WaitPodContainerRunning(context.Background(), cs, "default", "p", "debugger", 20*time.Millisecond)
+		if tc.want == "" {
+			if !errors.Is(err, ErrWaitTimeout) {
+				t.Errorf("%v: err = %v, want to go on waiting", tc.state, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%v: err = %v, want %q", tc.state, err, tc.want)
+		}
+	}
+}
+
+// Cancelling has to leave nothing behind, even when it comes before the API server has
+// answered the create.
+func TestCreateNodeDebugCancelledRemovesThePod(t *testing.T) {
+	cs := fake.NewClientset()
+	withGeneratedNames(cs)
+	ctx, cancel := context.WithCancel(context.Background())
+	cs.PrependReactor("create", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		cancel()
+		return false, nil, nil
+	})
+	if _, _, err := createNodeDebug(ctx, cs, "node-1", "busybox", time.Minute); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want it cancelled", err)
+	}
+	if left, _ := cs.CoreV1().Pods("default").List(context.Background(), metav1.ListOptions{}); len(left.Items) != 0 {
+		t.Errorf("%d pods left behind", len(left.Items))
+	}
+}
+
+func TestCreateNodeDebugSaysWhenThePodIsLeft(t *testing.T) {
+	cs := fake.NewClientset()
+	withGeneratedNames(cs)
+	cs.PrependReactor("get", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("gone")
+	})
+	cs.PrependReactor("delete", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("forbidden")
+	})
+	if _, pod, err := createNodeDebug(context.Background(), cs, "node-1", "busybox", time.Minute); !errors.Is(err, ErrNotRemoved) || pod == "" {
+		t.Errorf("pod %q, err = %v, want its name and ErrNotRemoved", pod, err)
 	}
 }
 
