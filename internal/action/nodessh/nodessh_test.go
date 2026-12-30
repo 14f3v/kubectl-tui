@@ -34,6 +34,8 @@ func TestMain(m *testing.M) {
 func fakeSSH(mode string) (status int) {
 	status, _ = strconv.Atoi(os.Getenv(fakeStatus))
 	switch mode {
+	case "config":
+		return fakeConfig(os.Args[1:])
 	case "exit":
 	case "args":
 		_ = json.NewEncoder(os.Stdout).Encode(os.Args[1:])

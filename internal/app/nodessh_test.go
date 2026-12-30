@@ -110,7 +110,7 @@ func TestNodeSSHAnswerOutlivesThePage(t *testing.T) {
 	req.Action("ops")
 
 	openNodes(t, m)
-	if got, ok := runKey(m, pressS).(view.ExecRequest); !ok || got.Label != "ssh ops@10.0.0.5" {
-		t.Errorf("after leaving and coming back, s gave %#v, want ssh ops@10.0.0.5", got)
+	if got, ok := runKey(m, pressS).(view.WaitRequest); !ok || !strings.Contains(got.Text, "ops@10.0.0.5") {
+		t.Errorf("after leaving and coming back, s gave %#v, want to be connecting to ops@10.0.0.5", got)
 	}
 }

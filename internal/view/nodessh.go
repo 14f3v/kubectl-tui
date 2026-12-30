@@ -1,6 +1,7 @@
 package view
 
 import (
+	"context"
 	"os"
 	"strings"
 	"sync"
@@ -99,7 +100,7 @@ func nodeSSH(d Deps, node string) tea.Cmd {
 		// The config goes before an earlier answer: adding an entry to it is how to
 		// make an answer permanent, or to correct one.
 		if m.Dest != "" && m.Elsewhere == "" {
-			return sshRequest(m.Dest, nil)
+			return sshConnect(m.Dest, nil)
 		}
 
 		addr, title := "", "SSH to "+node+" (it has no IP address)"
@@ -111,7 +112,7 @@ func nodeSSH(d Deps, node string) tea.Cmd {
 		answer, ask := answers.get(uid)
 		if !ask {
 			if dest, err := nodessh.Dest(answer, addr); err == nil {
-				return sshRequest(dest, failed)
+				return sshConnect(dest, failed)
 			}
 		}
 		return PromptRequest{
@@ -129,7 +130,7 @@ func nodeSSH(d Deps, node string) tea.Cmd {
 					return msg.Toast{Text: "ssh: " + err.Error(), Level: msg.LevelError}
 				}
 				answers.remember(uid, v)
-				return sshRequest(dest, failed)
+				return sshConnect(dest, failed)
 			},
 		}
 	}
@@ -148,6 +149,25 @@ func sshPromptLabel(m nodessh.Match, addr string) string {
 		return "User (or user@host)"
 	}
 	return "user@host"
+}
+
+// reachSSH is replaced in tests, which must not connect anywhere.
+var reachSSH = nodessh.Reach
+
+// sshConnect opens a session on dest once it answers. Until then the TUI stays up, so
+// that a machine that never answers can be given up on with esc.
+func sshConnect(dest string, failed func()) WaitRequest {
+	return WaitRequest{
+		Title: "SSH",
+		Text:  "Connecting to " + dest + "…",
+		Run: func(ctx context.Context) tea.Msg {
+			session := sshRequest(dest, failed)
+			if err := reachSSH(ctx, dest); err != nil {
+				return session.After(err)
+			}
+			return session
+		},
+	}
 }
 
 // sshRequest hands the terminal to ssh. A session that ssh could not open or keep is

@@ -1,6 +1,7 @@
 package view
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -77,9 +78,27 @@ func externalIP(ip string) corev1.NodeAddress {
 	return corev1.NodeAddress{Type: corev1.NodeExternalIP, Address: ip}
 }
 
-// wantSSH asserts that m hands the terminal to ssh for dest.
+// answering has every host answer, or fail with err, without connecting anywhere.
+func answering(t *testing.T, err error) {
+	t.Helper()
+	was := reachSSH
+	reachSSH = func(context.Context, string) error { return err }
+	t.Cleanup(func() { reachSSH = was })
+}
+
+// wantSSH asserts that m connects to dest and, once it answers, hands the terminal to
+// ssh.
 func wantSSH(t *testing.T, m tea.Msg, dest string) ExecRequest {
 	t.Helper()
+	wait, ok := m.(WaitRequest)
+	if !ok {
+		t.Fatalf("got %#v, want to be connecting to %q", m, dest)
+	}
+	if !strings.Contains(wait.Text, dest) {
+		t.Errorf("the dialog says %q, not where it is connecting to", wait.Text)
+	}
+	answering(t, nil)
+	m = wait.Run(t.Context())
 	req, ok := m.(ExecRequest)
 	if !ok {
 		t.Fatalf("got %#v, want an ssh session on %q", m, dest)
@@ -168,6 +187,24 @@ func TestNodeSSHAsksAgainAfterAFailure(t *testing.T) {
 	}
 	wantSSH(t, req.Action("ops"), "ops@10.0.0.5")
 	wantSSH(t, nodeSSH(d, "a")(), "ops@10.0.0.5")
+}
+
+// A host that does not answer must not get the terminal: while ssh has it, the only way
+// out is one that the TUI cannot show. Like any failure, it asks again.
+func TestNodeSSHKeepsTheTerminalUntilTheHostAnswers(t *testing.T) {
+	d := sshDeps(t, "", sshNode("a", internalIP("10.0.0.5")))
+	wait, ok := wantPrompt(t, nodeSSH(d, "a")()).Action("ops").(WaitRequest)
+	if !ok {
+		t.Fatal("connecting does not show the dialog that esc cancels")
+	}
+	answering(t, errors.New("connect to host 10.0.0.5 port 22: no answer in 10s"))
+	got, ok := wait.Run(t.Context()).(msg.Toast)
+	if !ok || got.Level != msg.LevelError || got.Text != "ssh: connect to host 10.0.0.5 port 22: no answer in 10s" {
+		t.Errorf("a host that does not answer gave %#v", got)
+	}
+	if req := wantPrompt(t, nodeSSH(d, "a")()); req.Initial != "ops" {
+		t.Errorf("the prompt opens with %q, want the answer to correct", req.Initial)
+	}
 }
 
 // Adding an entry to the ssh config is how to make an answer permanent, or to

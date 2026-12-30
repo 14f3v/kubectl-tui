@@ -281,6 +281,8 @@ It connects straight away when your `~/.ssh/config` knows the node: by a `Host` 
 
 Otherwise it asks for the user and connects to the node's IP. Answer `user@host` to go somewhere else, or leave it empty to let `ssh` pick the user. The answer is used until you quit kubetui; after a connection that failed, kubetui asks again with it filled in. Add an entry to `~/.ssh/config` to make it permanent. The same prompt appears when an entry has the node's name but an IP the node does not list, as happens when node names repeat between clusters. That entry is not used unless you answer `user@<entry>`, and the prompt says so.
 
+kubetui first checks that the machine answers, or the first jump host on the way to it. `esc` cancels that, and it gives up after 10 seconds, or after the `ConnectTimeout` in your ssh config. Then `ssh` gets the terminal, and Ctrl+C cancels until you are logged in. An entry with a `ProxyCommand` goes straight to `ssh`.
+
 If `ssh` cannot connect, kubetui shows its reason.
 
 ### Rollout history & undo

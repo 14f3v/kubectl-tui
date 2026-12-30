@@ -61,3 +61,20 @@ another terminal. The user wants to pick the node in `:nodes` and be on it.
 Ten nodes on three clusters: five have an alias by name, two by IP, three only
 by `HostName`. All ten resolve by the rules above; `ssh <node name>` alone gets
 five.
+
+## Addendum: cancelling a connection
+
+`ssh` owns the terminal while it connects, so the TUI can neither show a way out nor take
+`esc`, and without a `ConnectTimeout` an unreachable machine holds it for over a minute.
+
+- Before the handoff, kubetui connects to the first machine `ssh` would (from `ssh -G`:
+  the destination, or the first `ProxyJump` host) and hangs up. A dialog shows this;
+  `esc`, `q` and Ctrl+C cancel it. The limit is the config's `ConnectTimeout`, else 10 s.
+- With a `ProxyCommand`, a name that does not resolve, or an `ssh -G` that fails,
+  kubetui cannot tell, and leaves it to `ssh`.
+- After the handoff the banner says that Ctrl+C cancels. `ssh` gets no extra options: a
+  `ConnectTimeout` set for it would also run while the user types a jump host's password.
+- A machine that does not answer counts as a failed session: a typed answer is asked for
+  again.
+
+The dialog is `view.WaitRequest`, for any slow action.

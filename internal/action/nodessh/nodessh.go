@@ -63,7 +63,7 @@ func (c *Cmd) Run() error {
 		stderr = os.Stderr
 	}
 
-	restore := execshell.Handoff(out, "⏳ connecting to "+c.dest+"…")
+	restore := execshell.Handoff(out, "⏳ connecting to "+c.dest+"…  (ctrl+c to cancel)")
 	defer restore()
 
 	// The -- keeps any destination from being read as an option.
@@ -89,7 +89,7 @@ func (c *Cmd) Run() error {
 	case !errors.As(err, &exit):
 		return fmt.Errorf("ssh: %w", err)
 	case interrupted(exit.ProcessState):
-		return errors.New("cancelled")
+		return errCancelled
 	case !exit.Exited():
 		return fmt.Errorf("ssh did not finish: %w", err)
 	case exit.ExitCode() < sshFailed:
