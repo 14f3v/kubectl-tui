@@ -66,7 +66,8 @@ This is the "fire-and-observe" rule borrowed from the sibling Flutter app.
    the request leaves the process — so it covers every client built from that
    config, including the SPDY and WebSocket transports behind exec, attach and
    port-forward. Pages still check the flag, but only to raise a toast; the
-   transport is what makes it a boundary rather than a convention.
+   transport is what makes it a boundary rather than a convention. SSH to a node
+   is the exception: it makes no API request, so the check in the page is all there is.
 8. **TerminalGate arbitrates all TTY handoffs.** One state machine
    (`TUIOwned → HandingOff → ChildOwned → Restoring`) wraps every `tea.Exec`/`tea.ExecProcess`;
    concurrent attempts are rejected with a toast; the engine coalescer pauses while a child owns
@@ -100,7 +101,7 @@ This is the "fire-and-observe" rule borrowed from the sibling Flutter app.
 | `internal/k8s` | kubeconfig loading, context enumeration/switch, client factories, `Session` |
 | `internal/metrics` | metrics.k8s.io availability prober + 15 s poller |
 | `internal/tenant` | `TenantProvider` interface + Capsule implementation |
-| `internal/action` | `TerminalGate` + `execshell`, `editor`, `portfwd`, `logstream`, `write`, `inspect` |
+| `internal/action` | `TerminalGate` + `execshell`, `nodessh` (ssh destination lookup and session), `editor`, `portfwd`, `logstream`, `write`, `inspect` |
 | `internal/msg` | shared `tea.Msg` types |
 | `internal/config` | `~/.config/kubetui/config.yaml` |
 | `internal/clusters` | saved clusters: `clusters/` store of pasted kubeconfigs, `state.yaml` (last use, view, namespace, approved exec), kubeconfig inspection, picker rows |

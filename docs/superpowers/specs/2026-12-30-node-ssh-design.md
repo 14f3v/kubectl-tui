@@ -20,12 +20,13 @@ another terminal. The user wants to pick the node in `:nodes` and be on it.
      `*` applies to everything and so says nothing about this node: no match.
 - **An alias that points elsewhere.** Node names repeat between clusters. If the
   entry in step 1 has an IP as its `HostName` and that IP is not the node's, it
-  is not taken; if nothing else matches, kubetui asks before using it and names
-  both addresses. (It can be right: a VPN address the cluster does not know.)
+  is not taken. If nothing else matches, the prompt below says so and offers the
+  node's own IP. (The entry can be right, a VPN address the cluster does not know:
+  answering `user@<entry>` uses it.)
 - **No match:** kubetui asks for the user, and connects to the node's IP. A
   `user@host` answer replaces the IP too; an empty one leaves the user to ssh.
-  The answer is remembered per node until kubetui quits, and the user typed last
-  pre-fills the next prompt.
+  The answer is remembered per node until kubetui quits, or until a connection
+  with it fails, and the user typed last pre-fills the next prompt.
 - The session is the user's own `ssh` program with the terminal handed over, as
   for `$EDITOR`: keys, agent, known_hosts, ProxyJump and password prompts are
   ssh's. Leaving the session returns to the node list.
